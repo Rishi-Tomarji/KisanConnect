@@ -1,0 +1,135 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field
+
+from app.core.deps import get_current_user
+from app.core.security import TokenError, create_access_token, verify_token
+from app.services.demo_store import store
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1)
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=6)
+    role: Literal["farmer", "consumer", "transport", "admin"] = "farmer"
+    phone: str | None = None
+    village: str | None = None
+    district: str | None = None
+    state: str | None = None
+    preferredLanguage: Literal["hi", "en"] = "hi"
+
+
+class DemoLoginRequest(BaseModel):
+    role: Literal["farmer", "consumer", "transport", "admin"] = "farmer"
+    userId: str | None = None
+
+
+class RefreshRequest(BaseModel):
+    refreshToken: str
+
+
+class LanguagePrefRequest(BaseModel):
+    preferredLanguage: Literal["hi", "en"]
+
+
+@router.get("/demo-directory")
+def list_demo_directory() -> dict:
+    with store.lock:
+        farmers = [u for u in store.users.values() if u["role"] == "farmer"]
+        buyers = [u for u in store.users.values() if u["role"] == "consumer"]
+        others = [u for u in store.users.values() if u["role"] in ("transport", "admin")]
+    return {
+        "notice": "All demo profiles and villages below are clearly labelled fictional demo data. Configure your real village in your profile.",
+        "farmers": farmers,
+        "buyers": buyers,
+        "others": others,
+    }
+
+
+@router.post("/login")
+def login(payload: LoginRequest) -> dict:
+    result = store.authenticate(payload.email, payload.password)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+    user, tokens = result
+    return {"user": user, "tokens": tokens}
+
+
+@router.post("/demo-login")
+def demo_login(payload: DemoLoginRequest) -> dict:
+    result = store.demo_login(payload.role, user_id=payload.userId)
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demo account not available",
+        )
+    user, tokens = result
+    return {"user": user, "tokens": tokens}
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest) -> dict:
+    try:
+        user, tokens = store.register(
+            name=payload.name,
+            email=payload.email,
+            password=payload.password,
+            role=payload.role,
+            phone=payload.phone,
+            village=payload.village,
+            district=payload.district,
+            state=payload.state,
+            preferred_language=payload.preferredLanguage,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"user": user, "tokens": tokens}
+
+
+@router.post("/refresh")
+def refresh_token(payload: RefreshRequest) -> dict:
+    try:
+        decoded = verify_token(payload.refreshToken, token_type="refresh")
+    except TokenError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    user = store.get_user(str(decoded.get("sub", "")))
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return {
+        "accessToken": create_access_token({"sub": user["id"], "role": user["role"], "email": user["email"]}),
+        "refreshToken": payload.refreshToken,
+        "expiresIn": 86400,
+        "tokenType": "Bearer",
+    }
+
+
+@router.get("/me")
+def get_me(user: dict = Depends(get_current_user)) -> dict:
+    return {"user": user}
+
+
+@router.patch("/me/language")
+def update_language(
+    payload: LanguagePrefRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    with store.lock:
+        user["preferredLanguage"] = payload.preferredLanguage
+        store.save()
+    return {"user": user}
+
+
+@router.post("/logout")
+def logout() -> dict[str, str]:
+    return {"status": "logged_out"}
