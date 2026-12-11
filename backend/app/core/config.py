@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/kisanconnect"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
-    cors_origin_regex: str = r"https://.*\.(vercel\.app|netlify\.app|pages\.dev|onrender\.com|hf\.space)"
+    cors_origin_regex: str = r"https://.*\.(vercel\.app|netlify\.app|pages\.dev|workers\.dev|onrender\.com|hf\.space)"
     jwt_secret_key: str = "kisanconnect-dev-secret-key-change-in-production-32chars"
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 1440

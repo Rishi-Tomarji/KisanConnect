@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "deploy": "npm run build && cf deploy ./dist",
     "lint": "eslint src --max-warnings 0",
     "typecheck": "tsc --noEmit"
   },
@@ -36,6 +37,7 @@
     "@typescript-eslint/parser": "^8.7.0",
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.20",
+    "cf": "^1.1.0",
     "eslint": "^9.10.0",
     "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "eslint-plugin-react-refresh": "^0.4.12",

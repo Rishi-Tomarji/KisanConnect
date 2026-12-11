@@ -46,6 +46,9 @@ next-env.d.ts
 # Vercel
 .vercel
 
+# Cloudflare
+.cloudflare/
+
 # Logs
 logs
 *.log
