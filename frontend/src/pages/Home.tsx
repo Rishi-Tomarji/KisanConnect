@@ -123,8 +123,15 @@ export default function Home() {
                     <p className="text-xs text-stone-500">{row.market}</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-bold text-primary-800">₹{Number(row.price).toLocaleString('en-IN')}/qtl</p>
-                    <p className="text-xs text-stone-500">₹{(Number(row.price) / 100).toFixed(2)}/kg</p>
+                    {(() => {
+                      const numericPrice = Number(String(row.price).replace(/,/g, '')) || 0
+                      return (
+                        <>
+                          <p className="font-bold text-primary-800">₹{numericPrice.toLocaleString('en-IN')}/qtl</p>
+                          <p className="text-xs text-stone-500">₹{(numericPrice / 100).toFixed(2)}/kg</p>
+                        </>
+                      )
+                    })()}
                   </div>
                 </div>
               ))}
@@ -163,7 +170,7 @@ export default function Home() {
       </section>
 
       {/* Village Farmers & Buyers Quick Demo Switcher */}
-      {directory && (
+      {Array.isArray(directory?.farmers) && Array.isArray(directory?.buyers) && (
         <section className="container mx-auto px-4 pt-12 space-y-6">
           <div className="rounded-2xl border border-primary-200 bg-primary-50/60 p-6 space-y-5">
             <div>
@@ -238,7 +245,7 @@ export default function Home() {
             </Link>
           </div>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {products.slice(0, 4).map((p) => (
+            {(Array.isArray(products) ? products : []).slice(0, 4).map((p) => (
               <ListingCard
                 key={p.id}
                 listing={{

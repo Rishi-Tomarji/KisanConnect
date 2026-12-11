@@ -105,7 +105,7 @@ export default function Login() {
             <p className="text-xs text-stone-500">{t('Clearly labelled demo accounts — not real verified persons.', 'ये केवल डेमो प्रोफ़ाइल हैं।')}</p>
           </div>
 
-          {directory && (
+          {Array.isArray(directory?.farmers) && Array.isArray(directory?.buyers) && (
             <>
               <div>
                 <p className="text-xs font-bold uppercase text-primary-800 mb-2">🌾 {t(`Farmers (${directory.farmers.length})`, `किसान (${directory.farmers.length})`)}</p>
