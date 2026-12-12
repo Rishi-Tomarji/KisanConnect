@@ -17,6 +17,11 @@ from app.core.security import (
     verify_password,
 )
 from app.services.catalogue_data import find_catalogue_item
+from app.services.pg_persistence import (
+    load_store_from_postgres,
+    persist_revoked_jti_to_postgres,
+    persist_store_to_postgres,
+)
 from app.services.pricing_utils import enrich_product_pricing
 from app.services.seed_data import CROP_IMAGES, build_seed_state
 
@@ -55,12 +60,15 @@ class DemoStore:
     audit_logs: list[dict[str, Any]] = field(default_factory=list)
     revoked_jtis: set[str] = field(default_factory=set)
     weather_cache: dict[str, Any] = field(default_factory=dict)
+    pg_active: bool = False
 
     def revoke_token_jti(self, jti: str | None) -> None:
         if not jti:
             return
         with self.lock:
             self.revoked_jtis.add(jti)
+            if self.pg_active:
+                persist_revoked_jti_to_postgres(jti)
 
     def is_token_revoked(self, jti: str | None) -> bool:
         if not jti:
@@ -74,16 +82,23 @@ class DemoStore:
 
     def _load_and_seed(self) -> None:
         with self.lock:
-            loaded: dict[str, Any] = {}
-            if self.state_path.exists():
-                try:
-                    loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    loaded = {}
+            pg_loaded = load_store_from_postgres()
+            if pg_loaded is not None:
+                self.pg_active = True
+                loaded = pg_loaded
+            else:
+                self.pg_active = False
+                loaded = {}
+                if self.state_path.exists():
+                    try:
+                        loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        loaded = {}
 
             seed = build_seed_state()
             self.users = loaded.get("users", {})
             self.passwords = loaded.get("passwords", {})
+            self.revoked_jtis = set(loaded.get("revoked_jtis", []))
             # Rename legacy misspelled seed-farmer-fule if present from earlier seed
             self.users.pop("seed-farmer-fule", None)
             self.passwords.pop("fule@farmer.kisanconnect.demo", None)
@@ -159,8 +174,12 @@ class DemoStore:
                 "deliveries": self.deliveries,
                 "notifications": self.notifications,
                 "audit_logs": self.audit_logs[-500:],
+                "revoked_jtis": list(self.revoked_jtis)[-2000:],
                 "weather_cache": self.weather_cache,
             }
+            if self.pg_active and persist_store_to_postgres(payload):
+                return
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.state_path)
@@ -357,6 +376,36 @@ class DemoStore:
 
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         return self.users.get(user_id)
+
+    def update_user_profile(self, user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        with self.lock:
+            user = self.users.get(user_id)
+            if not user:
+                return None
+            for field_name in ("name", "phone", "village", "district", "state", "preferredLanguage"):
+                if field_name in updates and updates[field_name] is not None:
+                    user[field_name] = updates[field_name]
+            if user.get("role") == "farmer" and "farmerProfile" in user:
+                user["farmerProfile"]["farmLocation"] = (
+                    f"{user.get('village', '')}, {user.get('district', '')}, {user.get('state', '')}"
+                ).strip(", ")
+            self.log_audit(user_id, "profile_updated", "user", user_id, {"fields": list(updates.keys())})
+            self.save()
+            return user
+
+    def change_user_password(self, user_id: str, current_password: str, new_password: str) -> bool:
+        with self.lock:
+            user = self.users.get(user_id)
+            if not user:
+                return False
+            email_lower = str(user["email"]).lower()
+            pw_hash = self.passwords.get(email_lower) or self.passwords.get(user["email"], "")
+            if not verify_password(current_password, pw_hash):
+                return False
+            self.passwords[email_lower] = get_password_hash(new_password)
+            self.log_audit(user_id, "password_changed", "user", user_id, {})
+            self.save()
+            return True
 
     def list_catalogue(self, search: str | None = None, category_id: str | None = None) -> list[dict[str, Any]]:
         with self.lock:

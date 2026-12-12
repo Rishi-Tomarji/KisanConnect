@@ -14,6 +14,17 @@ interface AuthContextType {
   logout: () => Promise<void>
   refreshToken: () => Promise<void>
   updateUser: (user: Partial<User>) => void
+  saveProfile: (data: ProfileUpdateData) => Promise<User>
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>
+}
+
+interface ProfileUpdateData {
+  name?: string
+  phone?: string
+  village?: string
+  district?: string
+  state?: string
+  preferredLanguage?: 'hi' | 'en'
 }
 
 interface RegisterData {
@@ -54,6 +65,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setTokens(parsedTokens)
         setUser(parsedUser)
         api.setTokens(parsedTokens)
+        try {
+          const meRes = await api.get<{ user: User }>('/auth/me')
+          setUser(meRes.data.user)
+          localStorage.setItem('auth_user', JSON.stringify(meRes.data.user))
+        } catch {
+          setUser(null)
+          setTokens(null)
+          localStorage.removeItem('auth_tokens')
+          localStorage.removeItem('auth_user')
+          api.clearTokens()
+        }
       } catch {
         localStorage.removeItem('auth_tokens')
         localStorage.removeItem('auth_user')
@@ -117,8 +139,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const saveProfile = async (data: ProfileUpdateData) => {
+    const response = await api.patch<{ user: User }>('/auth/me', data)
+    const updatedUser = response.data.user
+    setUser(updatedUser)
+    localStorage.setItem('auth_user', JSON.stringify(updatedUser))
+    return updatedUser
+  }
+
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    await api.post('/auth/change-password', { currentPassword, newPassword })
+  }
+
   return (
-    <AuthContext.Provider value={{ user, tokens, loading, login, demoLogin, register, logout, refreshToken, updateUser }}>
+    <AuthContext.Provider value={{ user, tokens, loading, login, demoLogin, register, logout, refreshToken, updateUser, saveProfile, changePassword }}>
       {children}
     </AuthContext.Provider>
   )

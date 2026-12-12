@@ -4,7 +4,13 @@ export interface User {
   name: string
   role: 'farmer' | 'consumer' | 'transport' | 'admin'
   phone?: string
+  village?: string
+  district?: string
+  state?: string
+  preferredLanguage?: 'hi' | 'en'
   avatar?: string
+  isDemo?: boolean
+  isVerifiedReal?: boolean
   isVerified: boolean
   createdAt: string
   farmerProfile?: FarmerProfile

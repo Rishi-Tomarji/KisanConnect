@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { PageHeader, StatCard, StatusBadge } from './DashboardParts'
-import { Button, LoadingSpinner } from './ui'
+import { Button, Input, LoadingSpinner } from './ui'
 import { useAuth } from '@/contexts/AuthContext'
 import { api } from '@/services/api'
 
@@ -93,23 +94,71 @@ export function OrdersListView({
 }
 
 export function ProfileView({ title }: { title: string }) {
-  const { user } = useAuth()
+  const { user, saveProfile, changePassword } = useAuth()
+  const [name, setName] = useState(user?.name || '')
+  const [phone, setPhone] = useState(user?.phone || '')
+  const [village, setVillage] = useState(user?.village || '')
+  const [district, setDistrict] = useState(user?.district || '')
+  const [stateName, setStateName] = useState(user?.state || '')
+  const [preferredLanguage, setPreferredLanguage] = useState<'hi' | 'en'>(user?.preferredLanguage || 'hi')
+  const [savingProfile, setSavingProfile] = useState(false)
+
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [savingPw, setSavingPw] = useState(false)
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingProfile(true)
+    try {
+      await saveProfile({
+        name,
+        phone: phone || undefined,
+        village: village || undefined,
+        district: district || undefined,
+        state: stateName || undefined,
+        preferredLanguage,
+      })
+      toast.success('Profile updated')
+    } catch {
+      toast.error('Failed to update profile')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (newPassword.length < 8) {
+      toast.error('New password must be at least 8 characters')
+      return
+    }
+    setSavingPw(true)
+    try {
+      await changePassword(currentPassword, newPassword)
+      setCurrentPassword('')
+      setNewPassword('')
+      toast.success('Password updated successfully')
+    } catch {
+      toast.error('Current password is incorrect')
+    } finally {
+      setSavingPw(false)
+    }
+  }
+
   return (
-    <div className="container mx-auto px-4 py-8 max-w-2xl">
-      <PageHeader title={title} subtitle="Account and verification details" />
+    <div className="container mx-auto px-4 py-8 max-w-2xl space-y-6">
+      <PageHeader title={title} subtitle="Account, village location, and security settings" />
+
       <div className="card p-6 space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2 text-sm">
-          <div>
-            <p className="text-stone-500">Full Name</p>
-            <p className="font-semibold text-stone-900">{user?.name}</p>
-          </div>
+        <div className="grid gap-4 sm:grid-cols-3 text-sm">
           <div>
             <p className="text-stone-500">Email</p>
-            <p className="font-semibold text-stone-900">{user?.email}</p>
+            <p className="font-semibold text-stone-900 dark:text-stone-100">{user?.email}</p>
           </div>
           <div>
             <p className="text-stone-500">Role</p>
-            <p className="font-semibold uppercase text-primary-800">{user?.role}</p>
+            <p className="font-semibold uppercase text-primary-800 dark:text-primary-400">{user?.role}</p>
           </div>
           <div>
             <p className="text-stone-500">Verification</p>
@@ -117,6 +166,51 @@ export function ProfileView({ title }: { title: string }) {
           </div>
         </div>
       </div>
+
+      <form onSubmit={handleSaveProfile} className="card p-6 space-y-4">
+        <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100">Edit Profile Details</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Full Name" value={name} onChange={(e) => setName(e.target.value)} required />
+          <Input label="Phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <Input label="Village / Town" value={village} onChange={(e) => setVillage(e.target.value)} />
+          <Input label="District" value={district} onChange={(e) => setDistrict(e.target.value)} />
+          <Input label="State" value={stateName} onChange={(e) => setStateName(e.target.value)} />
+          <div>
+            <label className="label">Preferred Language</label>
+            <select
+              value={preferredLanguage}
+              onChange={(e) => setPreferredLanguage(e.target.value as 'hi' | 'en')}
+              className="input"
+            >
+              <option value="hi">हिन्दी (Hindi)</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+        </div>
+        <Button type="submit" loading={savingProfile}>Save Profile</Button>
+      </form>
+
+      <form onSubmit={handleChangePassword} className="card p-6 space-y-4">
+        <h2 className="text-lg font-bold text-stone-900 dark:text-stone-100">Change Password</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input
+            label="Current Password"
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            required
+          />
+          <Input
+            label="New Password (min 8 chars)"
+            type="password"
+            minLength={8}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+          />
+        </div>
+        <Button type="submit" variant="secondary" loading={savingPw}>Update Password</Button>
+      </form>
     </div>
   )
 }

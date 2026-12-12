@@ -269,6 +269,14 @@ export async function handleDemoRequest(
   if (cleanPath === '/health') return { status: 'ok', mode: 'demo-fallback' }
 
   // Auth
+  if (cleanPath === '/auth/capabilities' && m === 'GET') {
+    return {
+      demoLoginEnabled: true,
+      databaseBackend: 'local_fallback',
+      environment: 'browser_demo',
+    }
+  }
+
   if (cleanPath === '/auth/demo-directory' && m === 'GET') {
     const users = Object.values(state.users)
     return {
@@ -324,6 +332,21 @@ export async function handleDemoRequest(
   if (cleanPath === '/auth/refresh' && m === 'POST') return makeTokens(activeUser)
   if (cleanPath === '/auth/logout' && m === 'POST') return { status: 'logged_out' }
   if (cleanPath === '/auth/me' && m === 'GET') return { user: activeUser }
+  if (cleanPath === '/auth/me' && m === 'PATCH') {
+    const updated = {
+      ...activeUser,
+      ...(payload.name ? { name: payload.name } : {}),
+      ...(payload.phone !== undefined ? { phone: payload.phone } : {}),
+      ...(payload.village !== undefined ? { village: payload.village } : {}),
+      ...(payload.district !== undefined ? { district: payload.district } : {}),
+      ...(payload.state !== undefined ? { state: payload.state } : {}),
+      ...(payload.preferredLanguage ? { preferredLanguage: payload.preferredLanguage } : {}),
+    }
+    state.users[activeUser.id] = updated
+    saveState(state)
+    return { user: updated }
+  }
+  if (cleanPath === '/auth/change-password' && m === 'POST') return { status: 'password_updated' }
 
   // Products
   if (cleanPath === '/products/categories' && m === 'GET') return { data: state.categories }

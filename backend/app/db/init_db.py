@@ -5,7 +5,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
-from app.models import CropCategory, CropListing, Profile, User  # noqa: F401
+from app.models import (  # noqa: F401
+    AppAccount,
+    CropCategory,
+    CropListing,
+    MarketplaceDocument,
+    Profile,
+    RevokedToken,
+    User,
+)
 
 logger = logging.getLogger(__name__)
 

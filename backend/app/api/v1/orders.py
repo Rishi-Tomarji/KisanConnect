@@ -21,7 +21,16 @@ class OrderCreateRequest(BaseModel):
 
 
 class OrderStatusRequest(BaseModel):
-    status: Literal["pending", "confirmed", "packed", "shipped", "in_transit", "delivered", "cancelled"]
+    status: Literal[
+        "pending",
+        "confirmed",
+        "packed",
+        "shipped",
+        "out_for_delivery",
+        "in_transit",
+        "delivered",
+        "cancelled",
+    ]
 
 
 @router.get("")

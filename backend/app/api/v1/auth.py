@@ -42,6 +42,30 @@ class LanguagePrefRequest(BaseModel):
     preferredLanguage: Literal["hi", "en"]
 
 
+class ProfileUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, max_length=24)
+    village: str | None = Field(default=None, max_length=120)
+    district: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    preferredLanguage: Literal["hi", "en"] | None = None
+
+
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str = Field(min_length=1)
+    newPassword: str = Field(min_length=8, max_length=128)
+
+
+@router.get("/capabilities")
+def auth_capabilities() -> dict:
+    settings = get_settings()
+    return {
+        "demoLoginEnabled": settings.demo_login_enabled,
+        "databaseBackend": "postgresql" if store.pg_active else "local_fallback",
+        "environment": settings.app_env,
+    }
+
+
 @router.get("/demo-directory")
 def list_demo_directory() -> dict:
     with store.lock:
@@ -127,6 +151,28 @@ def refresh_token(payload: RefreshRequest) -> dict:
 @router.get("/me")
 def get_me(user: dict = Depends(get_current_user)) -> dict:
     return {"user": user}
+
+
+@router.patch("/me")
+def update_me(
+    payload: ProfileUpdateRequest,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    updated = store.update_user_profile(user["id"], payload.model_dump(exclude_none=True))
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return {"user": updated}
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    user: dict = Depends(get_current_user),
+) -> dict[str, str]:
+    ok = store.change_user_password(user["id"], payload.currentPassword, payload.newPassword)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    return {"status": "password_updated"}
 
 
 @router.patch("/me/language")
