@@ -15,9 +15,9 @@ services:
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
-        value: http://localhost:3000,http://127.0.0.1:3000
+        value: https://rishi-tomarji.github.io,http://localhost:3000,http://127.0.0.1:3000
       - key: CORS_ORIGIN_REGEX
-        value: https://.*\.(vercel\.app|netlify\.app|pages\.dev|workers\.dev|onrender\.com)
+        value: https://kisanconnect-.*\.onrender\.com
 
   - type: web
     name: kisanconnect-web

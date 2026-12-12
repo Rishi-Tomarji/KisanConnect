@@ -47,7 +47,11 @@ def list_mandi_prices(
 
 
 @router.post("/sync")
-async def sync_mandi(commodity: str | None = None, state: str | None = None) -> dict:
+async def sync_mandi(
+    commodity: str | None = None,
+    state: str | None = None,
+    _: dict = Depends(get_current_user),
+) -> dict:
     return await sync_agmarknet_observations(commodity=commodity, state=state)
 
 

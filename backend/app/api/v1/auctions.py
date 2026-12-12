@@ -186,10 +186,14 @@ def submit_farmer_offer(
     payload: FarmerOfferCreateRequest,
     user: dict = Depends(get_current_user),
 ) -> dict:
+    if user.get("role") not in ("farmer", "admin"):
+        raise HTTPException(status_code=403, detail="Only farmers can submit offers on buyer requirements")
     with store.lock:
         req = next((r for r in store.buyer_requirements if r["id"] == req_id), None)
         if not req:
             raise HTTPException(status_code=404, detail="Requirement not found")
+        if req["buyerId"] == user["id"]:
+            raise HTTPException(status_code=400, detail="Buyer cannot submit farmer offer on own requirement")
         if req["status"] != "open":
             raise HTTPException(status_code=400, detail="Requirement is closed")
         offer = {

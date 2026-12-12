@@ -53,7 +53,20 @@ class DemoStore:
     deliveries: list[dict[str, Any]] = field(default_factory=list)
     notifications: list[dict[str, Any]] = field(default_factory=list)
     audit_logs: list[dict[str, Any]] = field(default_factory=list)
+    revoked_jtis: set[str] = field(default_factory=set)
     weather_cache: dict[str, Any] = field(default_factory=dict)
+
+    def revoke_token_jti(self, jti: str | None) -> None:
+        if not jti:
+            return
+        with self.lock:
+            self.revoked_jtis.add(jti)
+
+    def is_token_revoked(self, jti: str | None) -> bool:
+        if not jti:
+            return False
+        with self.lock:
+            return jti in self.revoked_jtis
 
     def __post_init__(self) -> None:
         self.state_path = Path(get_settings().state_file_path)
@@ -238,7 +251,7 @@ class DemoStore:
                 ),
                 None,
             )
-            if not user:
+            if not user or not user.get("isActive", True):
                 return None
             pw_hash = self.passwords.get(lower) or self.passwords.get(user["email"], "")
             if not verify_password(password, pw_hash):
@@ -251,10 +264,13 @@ class DemoStore:
         with self.lock:
             if user_id:
                 user = self.users.get(user_id)
-                if not user:
+                if not user or not user.get("isActive", True) or not user.get("isDemo", False):
                     return None
                 return user, self._issue_tokens(user)
-            user = next((u for u in self.users.values() if u["role"] == role), None)
+            user = next(
+                (u for u in self.users.values() if u["role"] == role and u.get("isDemo", False) and u.get("isActive", True)),
+                None,
+            )
             if not user:
                 return None
             return user, self._issue_tokens(user)

@@ -1,9 +1,11 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 
-from app.core.deps import get_current_user
+from app.core.config import get_settings
+from app.core.deps import bearer_scheme, get_current_user
 from app.core.security import TokenError, create_access_token, verify_token
 from app.services.demo_store import store
 
@@ -19,7 +21,7 @@ class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     password: str = Field(min_length=6)
-    role: Literal["farmer", "consumer", "transport", "admin"] = "farmer"
+    role: Literal["farmer", "consumer", "transport"] = "farmer"
     phone: str | None = None
     village: str | None = None
     district: str | None = None
@@ -43,9 +45,10 @@ class LanguagePrefRequest(BaseModel):
 @router.get("/demo-directory")
 def list_demo_directory() -> dict:
     with store.lock:
-        farmers = [u for u in store.users.values() if u["role"] == "farmer"]
-        buyers = [u for u in store.users.values() if u["role"] == "consumer"]
-        others = [u for u in store.users.values() if u["role"] in ("transport", "admin")]
+        demo_users = [u for u in store.users.values() if u.get("isDemo", False)]
+        farmers = [u for u in demo_users if u["role"] == "farmer"]
+        buyers = [u for u in demo_users if u["role"] == "consumer"]
+        others = [u for u in demo_users if u["role"] in ("transport", "admin")]
     return {
         "notice": "All demo profiles and villages below are clearly labelled fictional demo data. Configure your real village in your profile.",
         "farmers": farmers,
@@ -68,6 +71,11 @@ def login(payload: LoginRequest) -> dict:
 
 @router.post("/demo-login")
 def demo_login(payload: DemoLoginRequest) -> dict:
+    if not get_settings().demo_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo login is disabled in production",
+        )
     result = store.demo_login(payload.role, user_id=payload.userId)
     if not result:
         raise HTTPException(
@@ -103,9 +111,11 @@ def refresh_token(payload: RefreshRequest) -> dict:
         decoded = verify_token(payload.refreshToken, token_type="refresh")
     except TokenError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    if store.is_token_revoked(decoded.get("jti")):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
     user = store.get_user(str(decoded.get("sub", "")))
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if not user or not user.get("isActive", True):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User unavailable")
     return {
         "accessToken": create_access_token({"sub": user["id"], "role": user["role"], "email": user["email"]}),
         "refreshToken": payload.refreshToken,
@@ -131,5 +141,13 @@ def update_language(
 
 
 @router.post("/logout")
-def logout() -> dict[str, str]:
+def logout(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> dict[str, str]:
+    if credentials and credentials.credentials:
+        try:
+            decoded = verify_token(credentials.credentials)
+            store.revoke_token_jti(decoded.get("jti"))
+        except TokenError:
+            pass
     return {"status": "logged_out"}

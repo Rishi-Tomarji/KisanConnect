@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
@@ -19,7 +21,7 @@ class OrderCreateRequest(BaseModel):
 
 
 class OrderStatusRequest(BaseModel):
-    status: str
+    status: Literal["pending", "confirmed", "packed", "shipped", "in_transit", "delivered", "cancelled"]
 
 
 @router.get("")
@@ -49,12 +51,26 @@ def create_order(
 def update_order_status(
     order_id: str,
     payload: OrderStatusRequest,
-    _: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
 ) -> dict:
     with store.lock:
         order = next((o for o in store.orders if o["id"] == order_id), None)
         if not order:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+        is_admin = user.get("role") == "admin"
+        is_farmer = order["farmerId"] == user["id"]
+        is_buyer_cancelling = (
+            order["buyerId"] == user["id"]
+            and payload.status == "cancelled"
+            and order["status"] in ("pending", "confirmed")
+        )
+        if not (is_admin or is_farmer or is_buyer_cancelling):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to update this order status",
+            )
         order["status"] = payload.status
         order["updatedAt"] = _now_iso()
+        store.log_audit(user["id"], "order_status_updated", "order", order_id, {"status": payload.status})
+        store.save()
         return order

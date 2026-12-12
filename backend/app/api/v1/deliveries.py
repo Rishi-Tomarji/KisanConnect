@@ -1,4 +1,5 @@
-import random
+import hmac
+import secrets
 from typing import Literal
 from uuid import uuid4
 
@@ -32,7 +33,7 @@ class DeliveryCreateRequest(BaseModel):
 
 
 class DeliveryStatusRequest(BaseModel):
-    status: str
+    status: Literal["requested", "accepted", "picked_up", "in_transit", "delivered", "cancelled"]
 
 
 class DeliveryConfirmRequest(BaseModel):
@@ -73,6 +74,11 @@ def create_vehicle(
     payload: VehicleCreateRequest,
     user: dict = Depends(get_current_user),
 ) -> dict:
+    if user.get("role") not in ("transport", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only transport partners can register vehicles",
+        )
     vehicle = {
         "id": f"veh-{uuid4().hex[:6]}",
         "providerId": user["id"],
@@ -96,10 +102,25 @@ def estimate_fare(
     return _compute_fare(vehicleType, distanceKm, loadWeight)
 
 
+def _serialize_delivery(delivery: dict, user: dict) -> dict:
+    can_see_otp = user.get("role") == "admin" or delivery["requesterId"] == user["id"]
+    if can_see_otp:
+        return delivery
+    return {**delivery, "deliveryOtp": None}
+
+
 @router.get("")
-def list_deliveries(_: dict = Depends(get_current_user)) -> dict:
+def list_deliveries(user: dict = Depends(get_current_user)) -> dict:
     with store.lock:
-        return {"data": list(store.deliveries)}
+        if user.get("role") in ("admin", "transport"):
+            items = list(store.deliveries)
+        else:
+            items = [
+                d
+                for d in store.deliveries
+                if d["requesterId"] == user["id"] or d.get("providerId") == user["id"]
+            ]
+        return {"data": [_serialize_delivery(d, user) for d in items]}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -109,7 +130,7 @@ def create_delivery(
 ) -> dict:
     now = _now_iso()
     fare = _compute_fare(payload.vehicleType, payload.distanceKm, payload.loadWeight)
-    otp = f"{random.randint(1000, 9999)}"
+    otp = f"{secrets.randbelow(9000) + 1000}"
     delivery = {
         "id": f"del-{uuid4().hex[:6]}",
         "bookingMode": payload.bookingMode,
@@ -152,9 +173,22 @@ def update_delivery_status(
         delivery = next((d for d in store.deliveries if d["id"] == delivery_id), None)
         if not delivery:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Delivery not found")
+        is_admin = user.get("role") == "admin"
+        is_requester_cancel = delivery["requesterId"] == user["id"] and payload.status == "cancelled"
+        is_assigned_driver = delivery.get("providerId") == user["id"]
+        is_driver_claiming = (
+            user.get("role") == "transport"
+            and not delivery.get("providerId")
+            and payload.status == "accepted"
+        )
+        if not (is_admin or is_requester_cancel or is_assigned_driver or is_driver_claiming):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to update this delivery status",
+            )
         delivery["status"] = payload.status
         delivery["updatedAt"] = _now_iso()
-        if user["role"] == "transport" and not delivery.get("providerId"):
+        if is_driver_claiming:
             delivery["providerId"] = user["id"]
             delivery["providerName"] = user["name"]
             delivery["vehicleNumber"] = "MH 15 GT 4821"
@@ -180,7 +214,20 @@ def confirm_delivery_with_otp(
         delivery = next((d for d in store.deliveries if d["id"] == delivery_id), None)
         if not delivery:
             raise HTTPException(status_code=404, detail="Delivery not found")
-        if payload.otp.strip() != str(delivery.get("deliveryOtp")):
+        is_allowed = (
+            user.get("role") == "admin"
+            or delivery["requesterId"] == user["id"]
+            or delivery.get("providerId") == user["id"]
+            or (user.get("role") == "transport" and not delivery.get("providerId"))
+        )
+        if not is_allowed:
+            raise HTTPException(status_code=403, detail="Not authorized to confirm this delivery")
+        attempts = int(delivery.get("otpAttempts", 0))
+        if attempts >= 5:
+            raise HTTPException(status_code=429, detail="Maximum Delivery OTP verification attempts exceeded")
+        if not hmac.compare_digest(payload.otp.strip(), str(delivery.get("deliveryOtp", ""))):
+            delivery["otpAttempts"] = attempts + 1
+            store.save()
             raise HTTPException(status_code=400, detail="Invalid Delivery OTP")
         delivery["otpVerified"] = True
         delivery["proofOfDelivery"] = payload.proofOfDelivery
@@ -188,7 +235,7 @@ def confirm_delivery_with_otp(
         delivery["updatedAt"] = _now_iso()
         store.log_audit(user["id"], "delivery_confirmed_otp", "delivery", delivery_id, {"pod": payload.proofOfDelivery})
         store.save()
-        return delivery
+        return _serialize_delivery(delivery, user)
 
 
 @router.post("/{delivery_id}/rate")
@@ -201,7 +248,9 @@ def rate_driver(
         delivery = next((d for d in store.deliveries if d["id"] == delivery_id), None)
         if not delivery:
             raise HTTPException(status_code=404, detail="Delivery not found")
+        if delivery["requesterId"] != user["id"] and user.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="Only the booking requester can rate the driver")
         delivery["driverRating"] = payload.rating
         store.log_audit(user["id"], "driver_rated", "delivery", delivery_id, {"rating": payload.rating})
         store.save()
-        return delivery
+        return _serialize_delivery(delivery, user)

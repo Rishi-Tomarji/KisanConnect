@@ -59,7 +59,13 @@ def create_access_token(
     expire = now + (
         expires_delta or timedelta(minutes=settings.jwt_access_token_expire_minutes)
     )
-    payload = {**data, "exp": int(expire.timestamp()), "iat": int(now.timestamp())}
+    payload = {
+        **data,
+        "type": "access",
+        "jti": secrets.token_hex(12),
+        "exp": int(expire.timestamp()),
+        "iat": int(now.timestamp()),
+    }
     return _encode_jwt(payload, settings.jwt_secret_key)
 
 
@@ -76,6 +82,7 @@ def create_refresh_token(
     payload = {
         **data,
         "type": "refresh",
+        "jti": secrets.token_hex(12),
         "exp": int(expire.timestamp()),
         "iat": int(now.timestamp()),
     }
@@ -107,6 +114,9 @@ def verify_token(token: str, token_type: str = "access") -> dict[str, Any]:
         provided_sig = _b64url_decode(sig_b64)
         if not hmac.compare_digest(expected_sig, provided_sig):
             raise TokenError("Invalid token signature")
+        header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+        if header.get("alg") != "HS256":
+            raise TokenError("Unsupported token algorithm")
         payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
     except (ValueError, json.JSONDecodeError) as exc:
         raise TokenError("Invalid token encoding") from exc
@@ -115,8 +125,11 @@ def verify_token(token: str, token_type: str = "access") -> dict[str, Any]:
     if not isinstance(exp, (int, float)) or datetime.now(timezone.utc).timestamp() > exp:
         raise TokenError("Token expired")
 
-    if token_type == "refresh" and payload.get("type") != "refresh":
-        raise TokenError("Invalid token type")
+    if token_type == "refresh":
+        if payload.get("type") != "refresh":
+            raise TokenError("Invalid token type")
+    elif payload.get("type") == "refresh":
+        raise TokenError("Refresh token cannot be used as access token")
 
     return payload
 

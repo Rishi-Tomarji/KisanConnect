@@ -17,10 +17,22 @@ class AuthService:
                 detail=str(exc),
             ) from exc
 
+        jti = payload.get("jti")
+        if jti and store.is_token_revoked(str(jti)):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token has been revoked",
+            )
+
         user = store.get_user(str(payload.get("sub", "")))
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User not found",
+            )
+        if not user.get("isActive", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is deactivated",
             )
         return user

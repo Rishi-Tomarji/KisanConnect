@@ -50,6 +50,13 @@ def create_receipt(
     payload: ReceiptCreateRequest,
     user: dict = Depends(get_current_user),
 ) -> dict:
+    if user.get("role") != "admin" and not (
+        user.get("role") == "farmer" and payload.farmerId == user["id"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the selling farmer or admin can issue a digital receipt",
+        )
     with store.lock:
         farmer = store.users.get(payload.farmerId, {"name": "Farmer"})
         buyer = store.users.get(payload.buyerId, {"name": "Buyer"})
@@ -108,7 +115,11 @@ def add_receipt_adjustment(
         receipt = next((r for r in store.receipts if r["id"] == receipt_id), None)
         if not receipt:
             raise HTTPException(status_code=404, detail="Receipt not found")
-        if user.get("role") not in ("admin", "farmer") and receipt["buyerId"] != user["id"]:
+        if (
+            user.get("role") != "admin"
+            and receipt["farmerId"] != user["id"]
+            and receipt["buyerId"] != user["id"]
+        ):
             raise HTTPException(status_code=403, detail="Not authorized to record adjustment")
 
         adj = {
