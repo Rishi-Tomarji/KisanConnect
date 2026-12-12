@@ -112,7 +112,7 @@ def enrich_product_pricing(
     if obs:
         ref_qtl = float(obs["modalPrice"])
         ref_kg = round(ref_qtl / 100.0, 2)
-        is_live = "AGMARKNET (data.gov.in OGD)" in obs["source"] or "e-NAM" in obs["source"]
+        is_live = "AGMARKNET" in obs["source"] or "e-NAM" in obs["source"]
         mandi_ref = {
             "available": True,
             "perKg": ref_kg,

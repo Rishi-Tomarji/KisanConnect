@@ -4,6 +4,7 @@ from app.api.v1.admin import router as admin_router
 from app.api.v1.auctions import router as auctions_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.deliveries import router as deliveries_router
+from app.api.v1.geo import router as geo_router
 from app.api.v1.groups import router as groups_router
 from app.api.v1.health import router as health_router
 from app.api.v1.mandi import router as mandi_router
@@ -23,6 +24,7 @@ api_router.include_router(groups_router)
 api_router.include_router(orders_router)
 api_router.include_router(negotiations_router)
 api_router.include_router(deliveries_router)
+api_router.include_router(geo_router)
 api_router.include_router(mandi_router)
 api_router.include_router(receipts_router)
 api_router.include_router(weather_router)

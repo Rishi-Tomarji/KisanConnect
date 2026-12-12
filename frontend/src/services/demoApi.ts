@@ -448,6 +448,23 @@ export async function handleDemoRequest(
     }
   }
 
+  // Geo PIN lookup (India Post public API)
+  const pinMatch = cleanPath.match(/^\/geo\/pincode\/(\d{6})$/)
+  if (pinMatch && m === 'GET') {
+    const resp = await fetch(`https://api.postalpincode.in/pincode/${pinMatch[1]}`)
+    const data = (await resp.json()) as AnyRecord[]
+    const offices = (Array.isArray(data) && data[0]?.Status === 'Success' ? data[0].PostOffice : []) as AnyRecord[]
+    if (!offices.length) throw new Error('PIN code not found')
+    return {
+      pincode: pinMatch[1],
+      district: offices[0].District || '',
+      state: offices[0].State || '',
+      block: offices[0].Block || '',
+      villageSuggestions: offices.map((o) => String(o.Name || '')).filter(Boolean).slice(0, 10),
+      source: 'India Post PostalPinCode Public API',
+    }
+  }
+
   // Mandi
   if (cleanPath === '/mandi/prices' && m === 'GET') {
     const obs = listObservations(state, params)
@@ -464,17 +481,68 @@ export async function handleDemoRequest(
       })),
       observations: obs,
       sources: [
-        { name: 'AGMARKNET / Demo Snapshot', url: 'https://data.gov.in', integrationType: 'Cached snapshot fallback' },
+        { name: 'AGMARKNET via Mandi-API (GODL)', url: 'https://mandi-api.vercel.app/docs', integrationType: 'Keyless REST API + cached fallback' },
       ],
     }
   }
 
   if (cleanPath === '/mandi/sync' && m === 'POST') {
-    return {
-      status: 'cached_only',
-      liveSourceConfigured: false,
-      message: 'Showing latest cached mandi observations in browser demo mode.',
-      records: listObservations(state, params),
+    try {
+      const qs = new URLSearchParams()
+      if (params?.commodity) qs.set('commodity', String(params.commodity))
+      if (params?.state) qs.set('state', String(params.state))
+      const resp = await fetch(`https://mandi-api.onrender.com/v1/prices?${qs.toString()}`)
+      if (!resp.ok) throw new Error('Mandi API unreachable')
+      const body = (await resp.json()) as { data?: AnyRecord[] }
+      const rows = (body.data || []).slice(0, 30)
+      const now = nowIso()
+      let syncedCount = 0
+      for (const rec of rows) {
+        const modal = Number(rec.modal_price || 0)
+        if (modal <= 0) continue
+        const obsDate = String(rec.arrival_date || now.slice(0, 10))
+        const obsId = `agm-${rec.state || ''}-${rec.market || ''}-${rec.commodity || ''}-${obsDate}`
+          .toLowerCase()
+          .replace(/\s+/g, '-')
+        const obs: AnyRecord = {
+          id: obsId,
+          commodity: String(rec.commodity || 'Unknown'),
+          variety: String(rec.variety || 'FAQ'),
+          state: String(rec.state || 'India'),
+          district: String(rec.district || ''),
+          mandi: String(rec.market || ''),
+          minPrice: Number(rec.min_price || modal),
+          maxPrice: Number(rec.max_price || modal),
+          modalPrice: modal,
+          unit: 'quintal',
+          observedDate: obsDate,
+          source: 'AGMARKNET via Mandi-API (data.gov.in GODL)',
+          lastFetchedAt: now,
+          demandIndicator: 'high',
+          trend: 'steady',
+          history: [{ date: obsDate, modalPrice: modal }],
+        }
+        const existingIdx = state.mandi_observations.findIndex((x) => x.id === obsId)
+        if (existingIdx >= 0) state.mandi_observations[existingIdx] = obs
+        else state.mandi_observations.unshift(obs)
+        syncedCount += 1
+      }
+      if (syncedCount > 0) saveState(state)
+      return {
+        status: 'synced',
+        liveSourceConfigured: true,
+        source: 'AGMARKNET via Mandi-API (data.gov.in GODL)',
+        syncedCount,
+        lastFetchedAt: now,
+        records: listObservations(state, params),
+      }
+    } catch {
+      return {
+        status: 'cached_fallback',
+        liveSourceConfigured: true,
+        message: 'Live mandi source unreachable; showing latest cached observations.',
+        records: listObservations(state, params),
+      }
     }
   }
 

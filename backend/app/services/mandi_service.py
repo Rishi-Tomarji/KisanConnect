@@ -59,47 +59,60 @@ async def sync_agmarknet_observations(
     commodity: str | None = None,
     state: str | None = None,
 ) -> dict[str, Any]:
-    """Query official data.gov.in AGMARKNET API when DATA_GOV_API_KEY is configured."""
+    """Query official data.gov.in AGMARKNET API, or keyless Mandi-API (data.gov.in GODL)."""
     settings = get_settings()
-    if not settings.data_gov_api_key.strip():
-        return {
-            "status": "cached_only",
-            "liveSourceConfigured": False,
-            "message": "DATA_GOV_API_KEY is not configured; returning latest cached observations with dates. Never fabricating live prices.",
-            "records": list_observations(commodity=commodity, state=state),
+    raw_records: list[dict[str, Any]] = []
+    source_label = "AGMARKNET (data.gov.in OGD)"
+    live_configured = bool(settings.data_gov_api_key.strip())
+
+    if live_configured:
+        url = f"https://api.data.gov.in/resource/{settings.data_gov_mandi_resource_id}"
+        params: dict[str, Any] = {
+            "api-key": settings.data_gov_api_key.strip(),
+            "format": "json",
+            "limit": 25,
         }
+        if state:
+            params["filters[state]"] = state
+        if commodity:
+            params["filters[commodity]"] = commodity
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(url, params=params)
+                resp.raise_for_status()
+                raw_records = resp.json().get("records") or []
+        except Exception:
+            raw_records = []
 
-    url = f"https://api.data.gov.in/resource/{settings.data_gov_mandi_resource_id}"
-    params: dict[str, Any] = {
-        "api-key": settings.data_gov_api_key.strip(),
-        "format": "json",
-        "limit": 25,
-    }
-    if state:
-        params["filters[state]"] = state
-    if commodity:
-        params["filters[commodity]"] = commodity
+    # Keyless fallback/primary via public-apis Mandi Price API (daily data.gov.in GODL snapshot)
+    if not raw_records:
+        mandi_params: dict[str, Any] = {}
+        if commodity:
+            mandi_params["commodity"] = commodity
+        if state:
+            mandi_params["state"] = state
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.get("https://mandi-api.onrender.com/v1/prices", params=mandi_params)
+                resp.raise_for_status()
+                body = resp.json()
+                raw_records = (body.get("data") or [])[:40]
+                source_label = "AGMARKNET via Mandi-API (data.gov.in GODL)"
+                live_configured = True
+        except Exception as exc:
+            return {
+                "status": "cached_fallback",
+                "liveSourceConfigured": live_configured,
+                "error": str(exc),
+                "message": "Live mandi sources unreachable; showing latest cached observations with dates.",
+                "records": list_observations(commodity=commodity, state=state),
+            }
 
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(url, params=params)
-            resp.raise_for_status()
-            payload = resp.json()
-    except Exception as exc:
-        return {
-            "status": "cached_fallback",
-            "liveSourceConfigured": True,
-            "error": str(exc),
-            "message": "AGMARKNET API request failed; showing latest cached observations.",
-            "records": list_observations(commodity=commodity, state=state),
-        }
-
-    records = payload.get("records") or []
     now_iso = datetime.now(timezone.utc).isoformat()
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     added = 0
     with store.lock:
-        for rec in records:
+        for rec in raw_records:
             try:
                 modal = float(rec.get("modal_price") or 0)
                 min_p = float(rec.get("min_price") or modal)
@@ -124,7 +137,7 @@ async def sync_agmarknet_observations(
                     "modalPrice": modal,
                     "unit": "quintal",
                     "observedDate": obs_date,
-                    "source": "AGMARKNET (data.gov.in OGD)",
+                    "source": source_label,
                     "lastFetchedAt": now_iso,
                     "demandIndicator": "high" if modal >= max_p * 0.9 else "medium",
                     "trend": "steady",
@@ -147,7 +160,8 @@ async def sync_agmarknet_observations(
 
     return {
         "status": "synced",
-        "liveSourceConfigured": True,
+        "liveSourceConfigured": live_configured,
+        "source": source_label,
         "syncedCount": added,
         "lastFetchedAt": now_iso,
         "records": list_observations(commodity=commodity, state=state),

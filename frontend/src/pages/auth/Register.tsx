@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { Button, Input } from '@/components/ui'
 import { Icon } from '@/components/icon'
+import { api } from '@/services/api'
 
 export default function Register() {
   const { register } = useAuth()
@@ -16,7 +17,41 @@ export default function Register() {
   const [village, setVillage] = useState('')
   const [district, setDistrict] = useState('')
   const [stateName, setStateName] = useState('')
+  const [pincode, setPincode] = useState('')
+  const [lookingUpPin, setLookingUpPin] = useState(false)
   const [preferredLanguage, setPreferredLanguage] = useState<'hi' | 'en'>('hi')
+
+  const handleLookupPincode = async () => {
+    const clean = pincode.trim()
+    if (!/^\d{6}$/.test(clean)) {
+      toast.error(t('Enter a valid 6-digit Indian PIN code.', 'सही 6 अंकों का भारतीय पिनकोड दर्ज करें।'))
+      return
+    }
+    setLookingUpPin(true)
+    try {
+      const res = await api.get<{
+        district: string
+        state: string
+        block?: string
+        villageSuggestions?: string[]
+      }>(`/geo/pincode/${clean}`)
+      if (res.data.district) setDistrict(res.data.district)
+      if (res.data.state) setStateName(res.data.state)
+      if (!village && res.data.villageSuggestions?.length) {
+        setVillage(res.data.villageSuggestions[0])
+      }
+      toast.success(
+        t(
+          `Auto-filled ${res.data.district}, ${res.data.state}`,
+          `${res.data.district}, ${res.data.state} भर दिया गया`
+        )
+      )
+    } catch {
+      toast.error(t('Could not find PIN code details.', 'पिनकोड की जानकारी नहीं मिली।'))
+    } finally {
+      setLookingUpPin(false)
+    }
+  }
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<'farmer' | 'consumer' | 'transport'>('farmer')
   const [submitting, setSubmitting] = useState(false)
@@ -108,6 +143,21 @@ export default function Register() {
                 <option value="transport">{t('Transport Partner (GaadiConnect)', 'ट्रांसपोर्ट पार्टनर (गाड़ीकनेक्ट)')}</option>
               </select>
             </div>
+          </div>
+
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <Input
+                label={t('PIN Code (optional auto-fill)', 'पिनकोड (ऑटो-फिल के लिए)')}
+                value={pincode}
+                onChange={(e) => setPincode(e.target.value)}
+                placeholder="411001"
+                maxLength={6}
+              />
+            </div>
+            <Button type="button" variant="outline" loading={lookingUpPin} onClick={handleLookupPincode}>
+              {t('Lookup', 'खोजें')}
+            </Button>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">

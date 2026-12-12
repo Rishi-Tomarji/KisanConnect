@@ -134,7 +134,15 @@ export default function Receipts() {
                   </div>
                   <p className="text-xs text-stone-500 mt-1">{t('Date:', 'तारीख:')} {r.createdAt.slice(0, 10)}</p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=80x80&data=${encodeURIComponent(
+                      `KisanConnect|${r.receiptNumber}|${r.cropName}|${r.weighedQuantity}${r.unit}|INR${r.finalPayable}|${r.paymentStatus}`
+                    )}`}
+                    alt={`QR for ${r.receiptNumber}`}
+                    className="h-14 w-14 rounded-lg border border-stone-200 bg-white p-1"
+                    loading="lazy"
+                  />
                   <SpeakButton text={`रसीद ${r.receiptNumber}, फसल ${r.cropName}, तौल ${r.weighedQuantity} ${r.unit}, अंतिम देय राशि ₹${r.finalPayable}`} />
                   <Button size="sm" variant="outline" onClick={() => handleDownload(r)}>
                     ⬇️ {t('Download Receipt', 'डाउनलोड')}

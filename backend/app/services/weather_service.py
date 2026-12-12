@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -23,6 +23,8 @@ def _build_advisories(
     temp_max: float,
     rain_sum: float,
     crop: str = "Onion",
+    soil_moisture: float | None = None,
+    solar_mj: float | None = None,
 ) -> list[dict[str, str]]:
     alerts: list[dict[str, str]] = []
     if rain_sum >= 20.0:
@@ -47,6 +49,30 @@ def _build_advisories(
                 "adviceHi": "सुबह 9 बजे से पहले कटाई करें और शाम को हल्की सिंचाई करें।",
             }
         )
+    if soil_moisture is not None:
+        pct = round(soil_moisture * 100)
+        if soil_moisture >= 0.72:
+            alerts.append(
+                {
+                    "severity": "warning",
+                    "type": "soil_moisture",
+                    "titleEn": f"High Topsoil Wetness ({pct}% via NASA POWER)",
+                    "titleHi": f"खेत की मिट्टी में अधिक नमी ({pct}% - NASA POWER)",
+                    "adviceEn": "Pause heavy tractor entry and allow field drainage before root crop harvest.",
+                    "adviceHi": "गीले खेत में भारी ट्रैक्टर न चलाएं और कटाई से पहले जल निकासी होने दें।",
+                }
+            )
+        elif solar_mj is not None and solar_mj >= 15.0:
+            alerts.append(
+                {
+                    "severity": "info",
+                    "type": "solar_drying",
+                    "titleEn": f"Good Solar Drying Window ({solar_mj:.1f} MJ/m²/day, Soil {pct}%)",
+                    "titleHi": f"अनाज/प्याज सुखाने का अच्छा समय ({solar_mj:.1f} MJ/m², मिट्टी नमी {pct}%)",
+                    "adviceEn": "Clear sunlight supports safe curing and moisture reduction before mandi transport.",
+                    "adviceHi": "तेज धूप में उपज को अच्छी तरह सुखाएं ताकि मंडी में बेहतर ग्रेड और भाव मिले।",
+                }
+            )
     alerts.append(
         {
             "severity": "info",
@@ -58,6 +84,39 @@ def _build_advisories(
         }
     )
     return alerts
+
+
+async def _fetch_nasa_power_agro(client: httpx.AsyncClient, lat: float, lon: float) -> dict[str, Any] | None:
+    end_dt = datetime.now(timezone.utc) - timedelta(days=2)
+    start_dt = end_dt - timedelta(days=5)
+    url = "https://power.larc.nasa.gov/api/temporal/daily/point"
+    params = {
+        "parameters": "ALLSKY_SFC_SW_DWN,GWETTOP",
+        "community": "AG",
+        "longitude": round(lon, 4),
+        "latitude": round(lat, 4),
+        "start": start_dt.strftime("%Y%m%d"),
+        "end": end_dt.strftime("%Y%m%d"),
+        "format": "JSON",
+    }
+    try:
+        resp = await client.get(url, params=params, timeout=6.0)
+        resp.raise_for_status()
+        param_data = (resp.json().get("properties") or {}).get("parameter") or {}
+        solar_series = param_data.get("ALLSKY_SFC_SW_DWN") or {}
+        wet_series = param_data.get("GWETTOP") or {}
+        valid_solar = [float(v) for v in solar_series.values() if isinstance(v, (int, float)) and v >= 0]
+        valid_wet = [float(v) for v in wet_series.values() if isinstance(v, (int, float)) and v >= 0]
+        if not valid_solar and not valid_wet:
+            return None
+        return {
+            "solarIrradianceMjM2": round(valid_solar[-1], 2) if valid_solar else None,
+            "topSoilWetness": round(valid_wet[-1], 2) if valid_wet else None,
+            "soilMoisturePercent": round(valid_wet[-1] * 100) if valid_wet else None,
+            "source": "NASA POWER Agro-Climatology API",
+        }
+    except Exception:
+        return None
 
 
 async def get_weather_forecast(district: str = "Nashik", crop: str = "Onion") -> dict[str, Any]:
@@ -79,6 +138,7 @@ async def get_weather_forecast(district: str = "Nashik", crop: str = "Onion") ->
             resp = await client.get(settings.open_meteo_base_url, params=params)
             resp.raise_for_status()
             data = resp.json()
+            agro = await _fetch_nasa_power_agro(client, lat, lon)
 
         current = data.get("current", {})
         daily = data.get("daily", {})
@@ -94,7 +154,7 @@ async def get_weather_forecast(district: str = "Nashik", crop: str = "Onion") ->
             "location": label,
             "latitude": lat,
             "longitude": lon,
-            "source": "Open-Meteo Live Weather API",
+            "source": "Open-Meteo + NASA POWER Agro API" if agro else "Open-Meteo Live Weather API",
             "isCached": False,
             "fetchedAt": datetime.now(timezone.utc).isoformat(),
             "current": {
@@ -103,6 +163,7 @@ async def get_weather_forecast(district: str = "Nashik", crop: str = "Onion") ->
                 "windKmh": wind,
                 "precipitationMm": float(current.get("precipitation", 0.0)),
             },
+            "agroTelemetry": agro,
             "daily": [
                 {
                     "date": dates[i] if i < len(dates) else "",
@@ -116,6 +177,8 @@ async def get_weather_forecast(district: str = "Nashik", crop: str = "Onion") ->
                 float(max_temps[0] if max_temps else temp_c),
                 float(rains[0] if rains else 0.0),
                 crop=crop,
+                soil_moisture=agro.get("topSoilWetness") if agro else None,
+                solar_mj=agro.get("solarIrradianceMjM2") if agro else None,
             ),
         }
         with store.lock:
