@@ -75,7 +75,7 @@ class ApiService {
           } catch {
             this.refreshPromise = null
             this.clearTokens()
-            window.location.href = '/login'
+            window.location.href = `${import.meta.env.BASE_URL}login`
             return Promise.reject(error)
           }
         }

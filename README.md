@@ -2,7 +2,7 @@
 
 **From Farm to Home, Without the Middleman.**
 
-- **Live Demo (Cloudflare Workers):** https://kisanconnect-web.debonair-bronze.workers.dev
+- **Live Demo (GitHub Pages — Permanent Free):** https://rishi-tomarji.github.io/KisanConnect/
 
 KisanConnect is a complete agricultural marketplace platform connecting Indian farmers directly with consumers and transportation providers. Built as a modern, production-ready application with real-time communication, secure payments, and scalable architecture.
 
