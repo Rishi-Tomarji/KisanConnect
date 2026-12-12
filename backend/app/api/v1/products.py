@@ -17,6 +17,8 @@ MAX_IMAGE_DATA_CHARS = 4 * 1024 * 1024
 def _validate_images(images: list[str] | None) -> list[str] | None:
     if not images:
         return images
+    if len(images) > 5:
+        raise ValueError("Maximum 5 crop photographs allowed per listing")
     for img in images:
         if not (img.startswith("https://") or img.startswith("http://") or img.startswith("data:image/")):
             raise ValueError("Image must be an HTTP(S) URL or data:image upload")
@@ -32,11 +34,16 @@ class ProductCreateRequest(BaseModel):
     categoryId: str = "cat-veg"
     description: str = ""
     price: float = Field(gt=0)
+    minAcceptablePrice: float | None = Field(default=None, gt=0)
     unit: ALLOWED_UNITS = "kg"
     quantity: float = Field(gt=0)
     minOrderQuantity: float = Field(default=1, gt=0)
     grade: ALLOWED_GRADES = "Good"
     harvestDate: str | None = None
+    isScheduledHarvest: bool = False
+    expectedHarvestDate: str | None = None
+    moisturePercent: float | None = Field(default=None, ge=0, le=60)
+    packaging: str | None = Field(default=None, max_length=120)
     village: str | None = None
     district: str | None = None
     state: str | None = None
@@ -57,10 +64,15 @@ class ProductUpdateRequest(BaseModel):
     nameHi: str | None = None
     description: str | None = None
     price: float | None = Field(default=None, gt=0)
+    minAcceptablePrice: float | None = Field(default=None, gt=0)
     unit: ALLOWED_UNITS | None = None
     availableQuantity: float | None = Field(default=None, ge=0)
     grade: ALLOWED_GRADES | None = None
     harvestDate: str | None = None
+    isScheduledHarvest: bool | None = None
+    expectedHarvestDate: str | None = None
+    moisturePercent: float | None = Field(default=None, ge=0, le=60)
+    packaging: str | None = Field(default=None, max_length=120)
     village: str | None = None
     district: str | None = None
     state: str | None = None
@@ -202,6 +214,29 @@ def update_product(
             raw["farmLocation"] = f"{raw.get('village', '')}, {raw.get('farmDistrict', '')}, {raw.get('farmState', '')}".strip(", ")
         raw["updatedAt"] = _now_iso()
         store.log_audit(user["id"], "product_updated", "product", product_id, {"fields": list(updates.keys())})
+        store.save()
+        return enrich_product_pricing(raw, store.product_catalogue, store.mandi_observations)
+
+
+@router.post("/{product_id}/confirm-harvest")
+def confirm_scheduled_harvest(
+    product_id: str,
+    availableQuantity: float | None = Query(default=None, gt=0),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    with store.lock:
+        raw = next((p for p in store.products if p["id"] == product_id), None)
+        if not raw:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+        if raw["farmerId"] != user["id"] and user.get("role") != "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only owning farmer can confirm harvest")
+        raw["isScheduledHarvest"] = False
+        raw["harvestDate"] = _now_iso()[:10]
+        if availableQuantity is not None:
+            raw["availableQuantity"] = float(availableQuantity)
+            raw["quantity"] = float(availableQuantity)
+        raw["updatedAt"] = _now_iso()
+        store.log_audit(user["id"], "harvest_confirmed", "product", product_id, {"qty": raw["availableQuantity"]})
         store.save()
         return enrich_product_pricing(raw, store.product_catalogue, store.mandi_observations)
 

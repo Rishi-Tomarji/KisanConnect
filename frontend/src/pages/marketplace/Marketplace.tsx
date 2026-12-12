@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { ListingCard } from '@/components/listing-card'
 import { PreviewPage } from '@/components/preview-page'
 import { Badge, Button, Modal, SkeletonCard } from '@/components/ui'
+import { useAuth } from '@/contexts/AuthContext'
 import { useCart } from '@/contexts/CartContext'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { api } from '@/services/api'
@@ -13,6 +14,8 @@ import type { CatalogueItem, Category, Product } from '@/types/product'
 export default function Marketplace() {
   const [urlParams] = useSearchParams()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { user } = useAuth()
   const { addItem } = useCart()
   const { lang, t } = useLanguage()
 
@@ -23,8 +26,57 @@ export default function Marketplace() {
   const [buyerDistrict, setBuyerDistrict] = useState('Pune')
   const [isOrganic, setIsOrganic] = useState(false)
   const [verifiedOnly, setVerifiedOnly] = useState(false)
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [showCatalogue, setShowCatalogue] = useState(false)
   const [compareName, setCompareName] = useState<string | null>(null)
+
+  const { data: favorites = [] } = useQuery<{ id: string; targetId: string }[]>({
+    queryKey: ['favorites'],
+    enabled: !!user,
+    queryFn: async () => {
+      const res = await api.get<{ data: { id: string; targetId: string }[] }>('/marketplace/favorites')
+      return res.data.data
+    },
+  })
+
+  const { data: savedSearches = [] } = useQuery<{ id: string; query: string; district?: string }[]>({
+    queryKey: ['saved-searches'],
+    enabled: !!user,
+    queryFn: async () => {
+      const res = await api.get<{ data: { id: string; query: string; district?: string }[] }>('/marketplace/saved-searches')
+      return res.data.data
+    },
+  })
+
+  const { data: recommendations = [] } = useQuery<(Product & { reasonEn?: string; reasonHi?: string })[]>({
+    queryKey: ['recommendations', buyerDistrict],
+    queryFn: async () => {
+      const res = await api.get<{ data: (Product & { reasonEn?: string; reasonHi?: string })[] }>(
+        '/marketplace/recommendations',
+        { buyerDistrict, limit: 4 }
+      )
+      return res.data.data
+    },
+  })
+
+  const handleSaveCurrentSearch = async () => {
+    if (!user) {
+      toast.error(t('Sign in to save searches', 'खोज सहेजने के लिए लॉगिन करें'))
+      return
+    }
+    try {
+      await api.post('/marketplace/saved-searches', {
+        query: search || 'All crops',
+        categoryId: categoryId || undefined,
+        district: buyerDistrict,
+        priceAlertEnabled: true,
+      })
+      toast.success(t('Search & price alert saved!', 'खोज सहेजी गई!'))
+      await queryClient.invalidateQueries({ queryKey: ['saved-searches'] })
+    } catch {
+      toast.error('Failed to save search')
+    }
+  }
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ['categories'],
@@ -134,13 +186,68 @@ export default function Marketplace() {
               <input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} />
               {t('Verified farms', 'सत्यापित किसान')}
             </label>
+            {user && (
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
+                ❤️ {t('Saved only', 'सहेजी गईं')}
+              </label>
+            )}
           </div>
 
-          <Button type="button" size="sm" variant="outline" onClick={() => setShowCatalogue((v) => !v)}>
-            📋 {showCatalogue ? t('Hide Crop Catalogue', 'कैटलॉग छिपाएं') : t(`View Full Catalogue (${catalogue.length})`, `पूरा फसल कैटलॉग देखें (${catalogue.length})`)}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={handleSaveCurrentSearch}>
+              🔖 {t('Save Search', 'खोज सहेजें')}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setShowCatalogue((v) => !v)}>
+              📋 {showCatalogue ? t('Hide Crop Catalogue', 'कैटलॉग छिपाएं') : t(`View Full Catalogue (${catalogue.length})`, `पूरा फसल कैटलॉग देखें (${catalogue.length})`)}
+            </Button>
+          </div>
         </div>
+
+        {savedSearches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100 text-xs">
+            <span className="text-stone-500 font-medium">{t('Saved Searches:', 'सहेजी गई खोज:')}</span>
+            {savedSearches.slice(0, 6).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => {
+                  setSearch(s.query === 'All crops' ? '' : s.query)
+                  if (s.district) setBuyerDistrict(s.district)
+                }}
+                className="rounded-full bg-stone-100 hover:bg-primary-50 border border-stone-200 px-3 py-1 text-stone-700 font-medium"
+              >
+                🔍 {s.query} {s.district ? `· ${s.district}` : ''}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Explainable Crop Recommendations */}
+      {recommendations.length > 0 && !search && !favoritesOnly && (
+        <div className="mb-8 space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-primary-800">
+            ✨ {t(`Recommended Near ${buyerDistrict}`, `${buyerDistrict} के पास अनुशंसित फसलें`)}
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {recommendations.map((rec) => (
+              <button
+                key={rec.id}
+                type="button"
+                onClick={() => navigate(`/marketplace/${rec.id}`)}
+                className="card p-3.5 text-left hover:border-primary-500 transition flex items-center gap-3"
+              >
+                <img src={rec.images[0]} alt={rec.name} className="h-14 w-14 rounded-xl object-cover shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-stone-900 truncate">{rec.nameHi || rec.name} · ₹{rec.price}/{rec.unit}</p>
+                  <p className="text-[11px] text-primary-700 truncate">{lang === 'hi' ? rec.reasonHi : rec.reasonEn}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Reference Catalogue Drawer */}
       {showCatalogue && (
@@ -189,7 +296,9 @@ export default function Marketplace() {
         <>
           <p className="text-sm text-stone-500 mb-4">{t(`Showing ${products.length} listings`, `${products.length} फसलें उपलब्ध`)}</p>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {products.map((p) => (
+            {products
+              .filter((p) => !favoritesOnly || favorites.some((f) => f.targetId === p.id))
+              .map((p) => (
               <ListingCard
                 key={p.id}
                 listing={{

@@ -20,8 +20,16 @@ interface DemoState {
   offers: AnyRecord[]
   vehicles: AnyRecord[]
   deliveries: AnyRecord[]
+  return_trips?: AnyRecord[]
   notifications: AnyRecord[]
   audit_logs: AnyRecord[]
+  favorites?: AnyRecord[]
+  saved_searches?: AnyRecord[]
+  reviews?: AnyRecord[]
+  services?: AnyRecord[]
+  service_bookings?: AnyRecord[]
+  support_tickets?: AnyRecord[]
+  complaints?: AnyRecord[]
 }
 
 const STORAGE_KEY = 'kisanconnect_demo_state_v1'
@@ -646,6 +654,15 @@ export async function handleDemoRequest(
   if (cleanPath === '/translate/notifications' && m === 'GET') {
     return { data: state.notifications.filter((n) => n.userId === activeUser.id) }
   }
+  const notifReadMatch = cleanPath.match(/^\/translate\/notifications\/([^/]+)\/read$/)
+  if (notifReadMatch && m === 'POST') {
+    const n = state.notifications.find((item) => item.id === notifReadMatch[1])
+    if (n) {
+      n.read = true
+      saveState(state)
+    }
+    return { status: 'ok' }
+  }
 
   // Auctions
   if (cleanPath === '/auctions/requirements' && m === 'GET') return { data: state.buyer_requirements }
@@ -879,6 +896,66 @@ export async function handleDemoRequest(
     }
   }
 
+  // Marketplace extras (favorites, saved searches, recommendations, reviews)
+  if (cleanPath === '/marketplace/favorites' && m === 'GET') {
+    const rows = (state.favorites || []).filter((f) => f.userId === activeUser.id)
+    return { data: rows }
+  }
+  if (cleanPath === '/marketplace/favorites' && m === 'POST') {
+    state.favorites = state.favorites || []
+    const fav = { id: uid('fav'), userId: activeUser.id, ...payload, createdAt: nowIso() }
+    state.favorites.unshift(fav)
+    saveState(state)
+    return fav
+  }
+  const favDel = cleanPath.match(/^\/marketplace\/favorites\/([^/]+)$/)
+  if (favDel && m === 'DELETE') {
+    state.favorites = (state.favorites || []).filter(
+      (f) => !(f.userId === activeUser.id && (f.id === favDel[1] || f.targetId === favDel[1]))
+    )
+    saveState(state)
+    return { status: 'deleted' }
+  }
+  if (cleanPath === '/marketplace/saved-searches' && m === 'GET') {
+    return { data: (state.saved_searches || []).filter((s) => s.userId === activeUser.id) }
+  }
+  if (cleanPath === '/marketplace/saved-searches' && m === 'POST') {
+    state.saved_searches = state.saved_searches || []
+    const item = { id: uid('srch'), userId: activeUser.id, ...payload, createdAt: nowIso() }
+    state.saved_searches.unshift(item)
+    saveState(state)
+    return item
+  }
+  if (cleanPath === '/marketplace/recommendations' && m === 'GET') {
+    const limit = Number(params?.limit || 4)
+    return {
+      data: state.products.slice(0, limit).map((p) => ({
+        ...enrichProduct(p),
+        reasonEn: 'Nearby verified harvest',
+        reasonHi: 'नज़दीकी सत्यापित उपज',
+      })),
+    }
+  }
+  const revMatch = cleanPath.match(/^\/marketplace\/reviews\/([^/]+)$/)
+  if (revMatch && m === 'GET') {
+    const rows = (state.reviews || []).filter((r) => r.farmerId === revMatch[1])
+    return { farmerId: revMatch[1], averageRating: 4.8, count: rows.length, data: rows }
+  }
+  if (cleanPath === '/marketplace/reviews' && m === 'POST') {
+    state.reviews = state.reviews || []
+    const rev = {
+      id: uid('rev'),
+      buyerId: activeUser.id,
+      buyerName: activeUser.name,
+      verifiedPurchase: true,
+      createdAt: nowIso(),
+      ...payload,
+    }
+    state.reviews.unshift(rev)
+    saveState(state)
+    return rev
+  }
+
   // Negotiations
   if (cleanPath === '/negotiations' && m === 'GET') return { data: state.offers }
   if (cleanPath === '/negotiations/offers' && m === 'POST') {
@@ -947,6 +1024,86 @@ export async function handleDemoRequest(
       Number(params?.distanceKm || 45),
       Number(params?.loadWeight || 500)
     )
+  }
+  if (cleanPath === '/deliveries/match' && m === 'GET') {
+    const loadWeight = Number(params?.loadWeight || 500)
+    const dist = Number(params?.distanceKm || 60)
+    const matches = state.vehicles
+      .filter((v) => Number(v.capacityKg || 0) >= loadWeight)
+      .map((v) => {
+        const fare = computeFare(state, v.vehicleType, dist, loadWeight)
+        return {
+          ...v,
+          score: 85,
+          matchReasonEn: `Fits ${loadWeight} kg inside ${v.capacityKg} kg capacity`,
+          matchReasonHi: `${v.capacityKg} किलो क्षमता में उपयुक्त`,
+          fareEstimate: fare,
+        }
+      })
+    return { count: matches.length, data: matches }
+  }
+  if (cleanPath === '/deliveries/return-trips' && m === 'GET') {
+    return {
+      data: state.return_trips || [
+        {
+          id: 'rt-1',
+          providerName: 'Suresh Yadav',
+          vehicleType: 'Mini Truck (Tata Ace)',
+          origin: 'Pune APMC, Pune',
+          destination: 'Lasalgaon, Nashik',
+          availableCapacityKg: 1200,
+          ratePerKm: 15,
+          discountPercent: 30,
+          departureDate: nowIso().slice(0, 10),
+        },
+      ],
+    }
+  }
+  if (cleanPath === '/deliveries/return-trips' && m === 'POST') {
+    state.return_trips = state.return_trips || []
+    const rt = { id: uid('rt'), providerName: activeUser.name, ...payload, status: 'open' }
+    state.return_trips.unshift(rt)
+    saveState(state)
+    return rt
+  }
+  const rtBook = cleanPath.match(/^\/deliveries\/return-trips\/([^/]+)\/book$/)
+  if (rtBook && m === 'POST') {
+    return { status: 'booked', booking: { id: uid('pool'), ...payload } }
+  }
+  const delPickup = cleanPath.match(/^\/deliveries\/([^/]+)\/confirm-pickup$/)
+  if (delPickup && m === 'POST') {
+    const del = state.deliveries.find((d) => d.id === delPickup[1])
+    if (del) {
+      del.pickupVerified = true
+      del.status = 'in_transit'
+      saveState(state)
+      return del
+    }
+  }
+  const delShare = cleanPath.match(/^\/deliveries\/([^/]+)\/share-link$/)
+  if (delShare && m === 'POST') {
+    const token = `demo-trk-${delShare[1]}`
+    const del = state.deliveries.find((d) => d.id === delShare[1])
+    if (del) {
+      del.trackingToken = token
+      saveState(state)
+    }
+    return { trackingToken: token, path: `/track/${token}` }
+  }
+  const delTrack = cleanPath.match(/^\/deliveries\/track\/([^/]+)$/)
+  if (delTrack && m === 'GET') {
+    const del = state.deliveries.find((d) => d.trackingToken === delTrack[1]) || state.deliveries[0]
+    return {
+      bookingRef: del?.id || 'del-demo',
+      status: del?.status || 'in_transit',
+      pickupLocation: del?.pickupLocation || 'Nashik',
+      destination: del?.destination || 'Pune',
+      vehicleType: del?.vehicleType || 'Mini Truck (Tata Ace)',
+      pickupVerified: Boolean(del?.pickupVerified),
+      otpVerified: Boolean(del?.otpVerified),
+      estimatedArrival: 'Estimated within 24h',
+      updatedAt: nowIso(),
+    }
   }
   if (cleanPath === '/deliveries' && m === 'GET') return { data: state.deliveries }
   if (cleanPath === '/deliveries' && m === 'POST') {
@@ -1037,6 +1194,109 @@ export async function handleDemoRequest(
     }
   }
   if (cleanPath === '/admin/audit-logs' && m === 'GET') return { data: state.audit_logs }
+  if (cleanPath === '/admin/risk-indicators' && m === 'GET') {
+    return {
+      count: 0,
+      disclaimer: 'Advisory risk indicators only.',
+      data: [],
+    }
+  }
+  if (cleanPath === '/payments/config' && m === 'GET') {
+    return {
+      gateway: 'Razorpay',
+      gatewayConfigured: false,
+      webhookConfigured: false,
+      message: 'Live payment credentials unconfigured in browser demo mode.',
+    }
+  }
+  if (cleanPath === '/complaints' && m === 'GET') return { data: state.complaints || [] }
+  if (cleanPath === '/complaints' && m === 'POST') {
+    state.complaints = state.complaints || []
+    const cmp = { id: uid('cmp'), reporterId: activeUser.id, reporterName: activeUser.name, status: 'open', createdAt: nowIso(), ...payload }
+    state.complaints.unshift(cmp)
+    saveState(state)
+    return cmp
+  }
+  if (cleanPath === '/assistant/ask' && m === 'POST') {
+    const hi = payload.language === 'hi'
+    return {
+      answer: hi
+        ? 'किसान AI (डेमो): मंडी भाव पृष्ठ पर ताज़ा दाम देखें, और अपनी उपज का बिक्री मूल्य स्वयं तय करें।'
+        : 'Kisan AI (Demo): Check live APMC quotes on Mandi Rates and always set your own asking price.',
+      topic: 'general',
+      provider: 'KisanConnect Browser Fallback',
+      disclaimer: hi ? 'नजदीकी KVK से सत्यापन करें।' : 'Verify critical crop advice with local KVK.',
+    }
+  }
+  if (cleanPath === '/assistant/analyze-crop-image' && m === 'POST') {
+    return {
+      cropName: payload.cropName || 'Crop',
+      isConfirmedDiagnosis: false,
+      confidenceNote: 'Preliminary Visual Guidance (NOT a confirmed diagnosis)',
+      possibleSymptoms: ['Check leaf spots or yellowing carefully', 'Consult your local KVK officer before treatment'],
+      recommendedNextSteps: 'Verify with local agricultural extension specialist.',
+    }
+  }
+  if (cleanPath === '/services' && m === 'GET') {
+    return {
+      data: state.services || [
+        { id: 'srv-1', category: 'cold_storage', title: 'Cold Storage Chambers', providerName: 'Sahyadri Storage', location: 'Nashik, MH', capacity: '200 MT', price: 120, unit: 'quintal/month', rating: 4.7 },
+        { id: 'srv-2', category: 'equipment', title: '45 HP Tractor + Rotavator', providerName: 'Shirur Farm Rentals', location: 'Pune, MH', capacity: 'Daily', price: 750, unit: 'hour', rating: 4.9 },
+      ],
+    }
+  }
+  if (cleanPath === '/services/support/faqs' && m === 'GET') {
+    return {
+      data: [
+        { id: 'faq-1', category: 'Pricing', qEn: 'Who controls crop price?', qHi: 'फसल का दाम कौन तय करता है?', aEn: 'Farmers always control their asking price.', aHi: 'किसान अपना बिक्री मूल्य स्वयं तय करते हैं।' },
+      ],
+    }
+  }
+  if (cleanPath === '/services/bookings' && m === 'GET') {
+    return { data: state.service_bookings || [] }
+  }
+  const svcBookMatch = cleanPath.match(/^\/services\/([^/]+)\/book$/)
+  if (svcBookMatch && m === 'POST') {
+    state.service_bookings = state.service_bookings || []
+    const srv = (state.services || []).find((s) => s.id === svcBookMatch[1])
+    const booking = {
+      id: uid('sbk'),
+      serviceId: svcBookMatch[1],
+      serviceTitle: srv?.title || 'Agri Service',
+      userId: activeUser.id,
+      bookingDate: payload.bookingDate,
+      quantity: payload.quantity || 1,
+      status: 'confirmed',
+      createdAt: nowIso(),
+    }
+    state.service_bookings.unshift(booking)
+    saveState(state)
+    return booking
+  }
+  if (cleanPath === '/services/support/tickets' && m === 'GET') {
+    return { data: state.support_tickets || [] }
+  }
+  if (cleanPath === '/services/support/tickets' && m === 'POST') {
+    state.support_tickets = state.support_tickets || []
+    const tkt = { id: uid('tkt'), userId: activeUser.id, status: 'open', replies: [], createdAt: nowIso(), ...payload }
+    state.support_tickets.unshift(tkt)
+    saveState(state)
+    return tkt
+  }
+  const cmpReviewMatch = cleanPath.match(/^\/complaints\/([^/]+)\/review$/)
+  if (cmpReviewMatch && m === 'PATCH') {
+    const cmp = (state.complaints || []).find((c) => c.id === cmpReviewMatch[1])
+    if (cmp) {
+      cmp.status = payload.status || cmp.status
+      cmp.resolutionNotes = payload.resolutionNotes || ''
+      cmp.refundStatus = payload.refundStatus || cmp.refundStatus
+      saveState(state)
+    }
+    return cmp || { status: 'ok' }
+  }
+  if (cleanPath === '/payments/config' && m === 'GET') {
+    return { gateway: 'razorpay', configured: false, keyId: null }
+  }
 
   return { data: [] }
 }

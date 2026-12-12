@@ -19,6 +19,9 @@ interface GroupListing {
   pooledQuantity: number
   askingPrice: number
   status: string
+  isFpoCooperative?: boolean
+  fpoName?: string | null
+  groupAdminName?: string | null
   contributions: {
     id: string
     farmerName: string
@@ -38,6 +41,8 @@ export default function GroupSelling() {
   const [targetQty, setTargetQty] = useState('100')
   const [askingPrice, setAskingPrice] = useState('1700')
   const [initialQty, setInitialQty] = useState('25')
+  const [isFpo, setIsFpo] = useState(false)
+  const [fpoName, setFpoName] = useState('')
 
   const { data: groups = [] } = useQuery<GroupListing[]>({
     queryKey: ['groups'],
@@ -59,9 +64,13 @@ export default function GroupSelling() {
         targetQuantity: Number(targetQty),
         askingPrice: Number(askingPrice),
         initialContribution: Number(initialQty),
+        isFpoCooperative: isFpo,
+        fpoName,
       })
       setTitle('')
       setCropName('')
+      setFpoName('')
+      setIsFpo(false)
       toast.success(t('Village group pool created!', 'ग्राम समूह बिक्री पूल बन गया!'))
       await queryClient.invalidateQueries({ queryKey: ['groups'] })
     } catch {
@@ -113,12 +122,17 @@ export default function GroupSelling() {
             <div key={g.id} className="card p-6 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-lg font-bold text-stone-900">{g.title}</h3>
                     <Badge variant={g.status === 'open' ? 'success' : 'info'}>{g.status}</Badge>
+                    {g.isFpoCooperative && (
+                      <Badge variant="warning">{t('FPO / Co-op', 'एफपीओ / सहकारी')}</Badge>
+                    )}
                   </div>
                   <p className="text-sm text-stone-600">
                     {g.cropName} ({g.variety}) · {g.village}, {g.district}
+                    {g.fpoName ? ` · ${g.fpoName}` : ''}
+                    {g.groupAdminName ? ` · ${t('Admin:', 'प्रमुख:')} ${g.groupAdminName}` : ''}
                   </p>
                 </div>
                 <div className="text-right">
@@ -185,6 +199,25 @@ export default function GroupSelling() {
           <Input label={t('Target Qty (qtl)', 'लक्ष्य मात्रा')} type="number" value={targetQty} onChange={(e) => setTargetQty(e.target.value)} required />
           <Input label={t('Price (₹/qtl)', 'भाव (₹/क्विंटल)')} type="number" value={askingPrice} onChange={(e) => setAskingPrice(e.target.value)} required />
           <Input label={t('Your Qty (qtl)', 'आपका हिस्सा')} type="number" value={initialQty} onChange={(e) => setInitialQty(e.target.value)} required />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isFpo}
+              onChange={(e) => setIsFpo(e.target.checked)}
+              className="rounded border-stone-300"
+            />
+            {t('Register as FPO / Cooperative Group', 'एफपीओ / किसान सहकारी समिति के रूप में बनाएं')}
+          </label>
+          {isFpo && (
+            <Input
+              label={t('FPO / Cooperative Name', 'एफपीओ / सहकारी समिति का नाम')}
+              value={fpoName}
+              onChange={(e) => setFpoName(e.target.value)}
+              placeholder="e.g., Sahyadri Kisan Producer Co."
+            />
+          )}
         </div>
         <Button type="submit">{t('Create Shared Pool', 'समूह पूल बनाएं')}</Button>
       </form>

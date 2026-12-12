@@ -1,26 +1,60 @@
-import React, { createContext, useContext, useState, useCallback } from 'react'
-import type { Message, Notification, DeliveryUpdate, NegotiationUpdate } from '../types/socket'
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react'
+import { socket } from '@/services/socket'
+import { useAuth } from '@/contexts/AuthContext'
 
 interface SocketContextType {
   connected: boolean
   joinConversation: (conversationId: string) => void
-  leaveConversation: (conversationId: string) => void
-  sendMessage: (data: { conversationId: string; content: string; type?: string }) => void
-  onNewMessage: (callback: (message: Message) => void) => () => void
-  onNewNotification: (callback: (notification: Notification) => void) => () => void
-  onDeliveryUpdate: (callback: (update: DeliveryUpdate) => void) => () => void
-  onNegotiationUpdate: (callback: (update: NegotiationUpdate) => void) => () => void
+  leaveConversation: () => void
+  sendTyping: (isTyping: boolean) => void
+  sendReadReceipt: (messageId: string) => void
+  onEvent: (event: string, callback: (payload: Record<string, unknown>) => void) => () => void
 }
 
 const SocketContext = createContext<SocketContextType | undefined>(undefined)
 
 export function SocketProvider({ children }: { children: React.ReactNode }) {
-  const [connected] = useState(true)
+  const { tokens } = useAuth()
+  const [connected, setConnected] = useState(false)
 
-  const joinConversation = useCallback((_conversationId: string) => {}, [])
-  const leaveConversation = useCallback((_conversationId: string) => {}, [])
-  const sendMessage = useCallback((_data: { conversationId: string; content: string; type?: string }) => {}, [])
-  const noopUnsub = useCallback(() => () => {}, [])
+  useEffect(() => {
+    const unsub = socket.on('status', (data) => {
+      setConnected(Boolean(data.connected))
+    })
+    return () => {
+      unsub()
+      socket.disconnect()
+    }
+  }, [])
+
+  const joinConversation = useCallback(
+    (conversationId: string) => {
+      if (tokens?.accessToken) {
+        socket.connectRoom(conversationId, tokens.accessToken)
+      }
+    },
+    [tokens?.accessToken]
+  )
+
+  const leaveConversation = useCallback(() => {
+    socket.disconnect()
+    setConnected(false)
+  }, [])
+
+  const sendTyping = useCallback((isTyping: boolean) => {
+    socket.sendEvent({ type: isTyping ? 'typing_start' : 'typing_stop' })
+  }, [])
+
+  const sendReadReceipt = useCallback((messageId: string) => {
+    socket.sendEvent({ type: 'mark_read', content: messageId })
+  }, [])
+
+  const onEvent = useCallback(
+    (event: string, callback: (payload: Record<string, unknown>) => void) => {
+      return socket.on(event, callback)
+    },
+    []
+  )
 
   return (
     <SocketContext.Provider
@@ -28,11 +62,9 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         connected,
         joinConversation,
         leaveConversation,
-        sendMessage,
-        onNewMessage: noopUnsub,
-        onNewNotification: noopUnsub,
-        onDeliveryUpdate: noopUnsub,
-        onNegotiationUpdate: noopUnsub,
+        sendTyping,
+        sendReadReceipt,
+        onEvent,
       }}
     >
       {children}

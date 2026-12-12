@@ -1,14 +1,50 @@
+import { useState } from "react"
 import { Link, NavLink } from "react-router-dom"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Icon } from "./icon"
 import { ThemeToggle } from "./ThemeToggle"
 import { useAuth } from "@/contexts/AuthContext"
 import { useCart } from "@/contexts/CartContext"
 import { useLanguage } from "@/contexts/LanguageContext"
+import { api } from "@/services/api"
+
+interface AppNotification {
+  id: string
+  titleEn?: string
+  titleHi?: string
+  messageEn?: string
+  messageHi?: string
+  read?: boolean
+  createdAt?: string
+}
 
 export function Header() {
   const { user, logout } = useAuth()
   const { itemCount } = useCart()
   const { lang, toggleLang, t } = useLanguage()
+  const queryClient = useQueryClient()
+  const [notifOpen, setNotifOpen] = useState(false)
+
+  const { data: notifications = [] } = useQuery<AppNotification[]>({
+    queryKey: ["notifications", user?.id],
+    queryFn: async () => {
+      const res = await api.get<{ data: AppNotification[] }>("/translate/notifications")
+      return res.data.data || []
+    },
+    enabled: Boolean(user),
+    staleTime: 20_000,
+  })
+
+  const unreadCount = notifications.filter((n) => !n.read).length
+
+  const markRead = async (id: string) => {
+    try {
+      await api.post(`/translate/notifications/${id}/read`, {})
+      await queryClient.invalidateQueries({ queryKey: ["notifications", user?.id] })
+    } catch {
+      // ignore offline or transient errors
+    }
+  }
 
   const dashboardPath =
     user?.role === "farmer"
@@ -29,6 +65,8 @@ export function Header() {
     { to: "/transport", label: t("GaadiConnect", "गाड़ी कनेक्ट") },
     { to: "/weather", label: t("Weather", "मौसम") },
     { to: "/lens", label: t("Kisan Lens", "अनुवाद लेंस") },
+    { to: "/assistant", label: t("AI Kisan", "AI किसान") },
+    { to: "/services", label: t("Services", "सेवाएं") },
     { to: "/receipts", label: t("Receipts", "रसीद") },
   ]
 
@@ -96,6 +134,75 @@ export function Header() {
               </span>
             )}
           </Link>
+
+          {user && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((o) => !o)}
+                aria-label={t("Notifications", "सूचनाएं")}
+                className="relative inline-flex items-center gap-1 rounded-xl border border-stone-200 px-2.5 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Icon name="bell" className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-600 px-1 text-xs font-bold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-stone-200 bg-white p-3 shadow-xl z-50 dark:border-slate-700 dark:bg-slate-900">
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-stone-100 dark:border-slate-800">
+                    <span className="text-xs font-bold uppercase tracking-wide text-stone-700 dark:text-slate-200">
+                      {t("Notification Centre", "सूचना केंद्र")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-xs text-stone-500 hover:text-stone-800 dark:text-slate-400"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-stone-500 dark:text-slate-400">
+                      {t("No notifications yet.", "अभी कोई सूचना नहीं है।")}
+                    </p>
+                  ) : (
+                    <div className="max-h-72 overflow-y-auto space-y-2">
+                      {notifications.slice(0, 8).map((n) => (
+                        <div
+                          key={n.id}
+                          className={`rounded-xl p-2.5 text-xs border ${
+                            n.read
+                              ? "border-stone-100 bg-stone-50/70 dark:border-slate-800 dark:bg-slate-800/40"
+                              : "border-primary-200 bg-primary-50/70 dark:border-emerald-700 dark:bg-emerald-950/40"
+                          }`}
+                        >
+                          <p className="font-semibold text-stone-900 dark:text-slate-100">
+                            {lang === "hi" ? n.titleHi || n.titleEn : n.titleEn || n.titleHi}
+                          </p>
+                          <p className="text-stone-600 dark:text-slate-300 mt-0.5">
+                            {lang === "hi" ? n.messageHi || n.messageEn : n.messageEn || n.messageHi}
+                          </p>
+                          {!n.read && (
+                            <button
+                              type="button"
+                              onClick={() => markRead(n.id)}
+                              className="mt-1.5 text-[11px] font-semibold text-primary-700 hover:underline dark:text-emerald-400"
+                            >
+                              {t("Mark as read", "पठित चिह्नित करें")}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {user ? (
             <>

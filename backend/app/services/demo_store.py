@@ -56,8 +56,17 @@ class DemoStore:
     offers: list[dict[str, Any]] = field(default_factory=list)
     vehicles: list[dict[str, Any]] = field(default_factory=list)
     deliveries: list[dict[str, Any]] = field(default_factory=list)
+    return_trips: list[dict[str, Any]] = field(default_factory=list)
+    services: list[dict[str, Any]] = field(default_factory=list)
+    service_bookings: list[dict[str, Any]] = field(default_factory=list)
+    complaints: list[dict[str, Any]] = field(default_factory=list)
+    payments: list[dict[str, Any]] = field(default_factory=list)
+    support_tickets: list[dict[str, Any]] = field(default_factory=list)
     notifications: list[dict[str, Any]] = field(default_factory=list)
     audit_logs: list[dict[str, Any]] = field(default_factory=list)
+    favorites: list[dict[str, Any]] = field(default_factory=list)
+    saved_searches: list[dict[str, Any]] = field(default_factory=list)
+    reviews: list[dict[str, Any]] = field(default_factory=list)
     revoked_jtis: set[str] = field(default_factory=set)
     weather_cache: dict[str, Any] = field(default_factory=dict)
     pg_active: bool = False
@@ -127,8 +136,17 @@ class DemoStore:
                 "offers",
                 "vehicles",
                 "deliveries",
+                "return_trips",
+                "services",
+                "service_bookings",
+                "complaints",
+                "payments",
+                "support_tickets",
                 "notifications",
                 "audit_logs",
+                "favorites",
+                "saved_searches",
+                "reviews",
             ]:
                 existing = [
                     item
@@ -137,7 +155,7 @@ class DemoStore:
                 ]
                 existing_ids = {item.get("id") for item in existing if isinstance(item, dict)}
                 merged = list(existing)
-                for s_item in seed[list_key]:
+                for s_item in seed.get(list_key, []):
                     if s_item.get("id") not in existing_ids:
                         merged.append(s_item)
                 setattr(self, list_key, merged)
@@ -172,8 +190,17 @@ class DemoStore:
                 "offers": self.offers,
                 "vehicles": self.vehicles,
                 "deliveries": self.deliveries,
+                "return_trips": self.return_trips,
+                "services": self.services,
+                "service_bookings": self.service_bookings,
+                "complaints": self.complaints,
+                "payments": self.payments,
+                "support_tickets": self.support_tickets,
                 "notifications": self.notifications,
                 "audit_logs": self.audit_logs[-500:],
+                "favorites": self.favorites,
+                "saved_searches": self.saved_searches,
+                "reviews": self.reviews,
                 "revoked_jtis": list(self.revoked_jtis)[-2000:],
                 "weather_cache": self.weather_cache,
             }
@@ -525,11 +552,18 @@ class DemoStore:
                 "description": data.get("description") or f"Fresh {data['name']} from {village}, {district}.",
                 "images": data.get("images") or [default_img],
                 "price": float(data["price"]),
+                "minAcceptablePrice": float(data["minAcceptablePrice"]) if data.get("minAcceptablePrice") else None,
                 "manualPriceUnverified": bool(data.get("manualPriceUnverified", False)),
                 "unit": data.get("unit", "kg"),
                 "quantity": qty,
                 "minOrderQuantity": float(data.get("minOrderQuantity", 1)),
                 "availableQuantity": qty,
+                "reservedQuantity": 0.0,
+                "soldQuantity": 0.0,
+                "isScheduledHarvest": bool(data.get("isScheduledHarvest", False)),
+                "expectedHarvestDate": data.get("expectedHarvestDate"),
+                "moisturePercent": data.get("moisturePercent"),
+                "packaging": data.get("packaging") or "Standard Sack / Crate",
                 "harvestDate": data.get("harvestDate") or now[:10],
                 "deliveryOption": data.get("deliveryOption", "both"),
                 "isOrganic": bool(data.get("isOrganic", False)),
@@ -567,11 +601,17 @@ class DemoStore:
                     raise ValueError(
                         f"Requested {qty} {prod['unit']} exceeds available stock ({prod['availableQuantity']})"
                     )
+                min_qty = float(prod.get("minOrderQuantity", 1))
+                if qty < min_qty and float(prod["availableQuantity"]) >= min_qty:
+                    raise ValueError(
+                        f"Minimum order quantity for {prod['name']} is {min_qty} {prod['unit']}"
+                    )
                 subtotal = qty * float(prod["price"])
                 total += subtotal
                 farmer_id = prod["farmerId"]
                 farmer_name = prod["farmerName"]
                 prod["availableQuantity"] = round(float(prod["availableQuantity"]) - qty, 3)
+                prod["soldQuantity"] = round(float(prod.get("soldQuantity", 0.0)) + qty, 3)
                 prod["orders"] += 1
                 items_out.append(
                     {
@@ -601,7 +641,7 @@ class DemoStore:
                 rate_per_quintal=float(items_out[0]["unitPrice"]),
                 transport_charges=450.0,
                 deductions=0.0,
-                payment_status="paid" if payload.get("paymentMethod") != "cod" else "pending",
+                payment_status="awaiting_verification" if payload.get("paymentMethod") != "cod" else "cod_pending",
             )
             order = {
                 "id": order_id,
@@ -614,6 +654,7 @@ class DemoStore:
                 "totalAmount": round(total, 2),
                 "deliveryAddress": payload.get("deliveryAddress", "Pune, Maharashtra"),
                 "paymentMethod": payload.get("paymentMethod", "razorpay_upi"),
+                "paymentStatus": "awaiting_verification" if payload.get("paymentMethod") != "cod" else "cod_pending",
                 "status": "confirmed",
                 "receiptId": receipt["id"],
                 "createdAt": now,

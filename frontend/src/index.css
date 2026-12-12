@@ -184,6 +184,22 @@ html.dark .bg-surface-100 {
   background-color: var(--kc-surface-muted) !important;
 }
 
+html.dark .bg-stone-200 {
+  background-color: #24362b !important;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-lime-50,
+html.dark .bg-indigo-50 {
+  background-color: rgba(20, 83, 45, 0.32) !important;
+}
+
+html.dark table,
+html.dark th,
+html.dark td {
+  border-color: var(--kc-border) !important;
+}
+
 html.dark .bg-primary-50,
 html.dark .bg-primary-50\/70,
 html.dark .bg-primary-50\/60,

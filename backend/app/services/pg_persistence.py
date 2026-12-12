@@ -29,8 +29,17 @@ COLLECTION_KEYS = [
     "offers",
     "vehicles",
     "deliveries",
+    "return_trips",
+    "services",
+    "service_bookings",
+    "complaints",
+    "payments",
+    "support_tickets",
     "notifications",
     "audit_logs",
+    "favorites",
+    "saved_searches",
+    "reviews",
 ]
 
 

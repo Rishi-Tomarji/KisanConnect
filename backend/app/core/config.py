@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     data_gov_api_key: str = ""
     data_gov_mandi_resource_id: str = "9ef84268-d588-465a-a308-a864a43d0070"
     open_meteo_base_url: str = "https://api.open-meteo.com/v1/forecast"
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+    ai_api_key: str = ""
+    ai_api_base_url: str = "https://api.openai.com/v1"
+    ai_model: str = "gpt-4o-mini"
     state_file_path: str = str(BACKEND_ROOT / "data" / "kisanconnect_state.json")
     rate_limit_per_minute: int = 180
     auth_rate_limit_per_minute: int = 20

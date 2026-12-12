@@ -1,100 +1,126 @@
-import { io, Socket } from 'socket.io-client'
+type EventHandler = (data: Record<string, unknown>) => void
 
-class SocketService {
-  private socket: Socket | null = null
+function buildWebSocketBaseUrl(): string {
+  const envWs = import.meta.env.VITE_SOCKET_URL
+  if (envWs) return envWs.replace(/^http/, 'ws').replace(/\/$/, '')
+  const apiUrl = import.meta.env.VITE_API_URL
+  if (apiUrl && /^https?:\/\//.test(apiUrl)) {
+    const parsed = new URL(apiUrl)
+    const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${parsed.host}`
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${window.location.host}`
+}
 
-  connect(token: string) {
-    if (this.socket?.connected) {
-      this.socket.disconnect()
+class NativeSocketService {
+  private ws: WebSocket | null = null
+  private activeConversationId: string | null = null
+  private token: string | null = null
+  private reconnectTimer: number | null = null
+  private attempts = 0
+  private manualClose = false
+  private listeners: Map<string, Set<EventHandler>> = new Map()
+
+  connectRoom(conversationId: string, token: string): void {
+    if (!token || token.startsWith('demo-access-')) {
+      this.emitLocal('status', { connected: false, mode: 'polling' })
+      return
     }
-
-    this.socket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:8000', {
-      auth: { token },
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-    })
-
-    this.socket.on('connect', () => {
-      console.log('Socket connected')
-    })
-
-    this.socket.on('disconnect', (reason) => {
-      console.log('Socket disconnected:', reason)
-    })
-
-    this.socket.on('connect_error', (error) => {
-      console.error('Socket connection error:', error.message)
-    })
-
-    return this.socket
+    if (
+      this.ws &&
+      this.activeConversationId === conversationId &&
+      this.token === token &&
+      this.ws.readyState <= WebSocket.OPEN
+    ) {
+      return
+    }
+    this.disconnect()
+    this.manualClose = false
+    this.activeConversationId = conversationId
+    this.token = token
+    this.openSocket()
   }
 
-  disconnect() {
-    if (this.socket) {
-      this.socket.disconnect()
-      this.socket = null
+  private openSocket(): void {
+    if (!this.activeConversationId || !this.token) return
+    try {
+      const base = buildWebSocketBaseUrl()
+      const url = `${base}/api/v1/negotiations/ws/${encodeURIComponent(this.activeConversationId)}?token=${encodeURIComponent(this.token)}`
+      const ws = new WebSocket(url)
+      this.ws = ws
+
+      ws.onopen = () => {
+        this.attempts = 0
+        this.emitLocal('status', { connected: true, mode: 'websocket' })
+      }
+
+      ws.onmessage = (evt) => {
+        try {
+          const parsed = JSON.parse(String(evt.data)) as Record<string, unknown>
+          const evtType = String(parsed.type || 'message')
+          this.emitLocal(evtType, parsed)
+          this.emitLocal('*', parsed)
+        } catch {
+          // Ignore malformed frame
+        }
+      }
+
+      ws.onclose = () => {
+        this.emitLocal('status', { connected: false, mode: 'polling' })
+        if (!this.manualClose && this.attempts < 5) {
+          this.attempts += 1
+          const delay = Math.min(10000, 1000 * 2 ** (this.attempts - 1))
+          this.reconnectTimer = window.setTimeout(() => this.openSocket(), delay)
+        }
+      }
+
+      ws.onerror = () => {
+        ws.close()
+      }
+    } catch {
+      this.emitLocal('status', { connected: false, mode: 'polling' })
     }
   }
 
-  getSocket(): Socket | null {
-    return this.socket
+  disconnect(): void {
+    this.manualClose = true
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    if (this.ws) {
+      this.ws.close()
+      this.ws = null
+    }
+    this.activeConversationId = null
   }
 
   isConnected(): boolean {
-    return this.socket?.connected ?? false
+    return this.ws?.readyState === WebSocket.OPEN
   }
 
-  // Event emitters
-  joinConversation(conversationId: string) {
-    this.socket?.emit('join_conversation', { conversationId })
+  sendEvent(event: Record<string, unknown>): boolean {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(event))
+      return true
+    }
+    return false
   }
 
-  leaveConversation(conversationId: string) {
-    this.socket?.emit('leave_conversation', { conversationId })
+  on(event: string, handler: EventHandler): () => void {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, new Set())
+    }
+    this.listeners.get(event)!.add(handler)
+    return () => {
+      this.listeners.get(event)?.delete(handler)
+    }
   }
 
-  sendMessage(data: { conversationId: string; content: string; type?: string; metadata?: Record<string, unknown> }) {
-    this.socket?.emit('send_message', data)
-  }
-
-  sendOffer(data: { conversationId: string; productId: string; amount: number; unit: string; message?: string }) {
-    this.socket?.emit('send_offer', data)
-  }
-
-  respondToOffer(data: { offerId: string; action: 'accept' | 'reject' | 'counter'; counterAmount?: number; message?: string }) {
-    this.socket?.emit('respond_offer', data)
-  }
-
-  requestDelivery(data: { pickupLocation: string; destination: string; vehicleType: string; loadWeight: number; loadDescription: string }) {
-    this.socket?.emit('request_delivery', data)
-  }
-
-  updateDeliveryStatus(data: { deliveryId: string; status: string; location?: { lat: number; lng: number }; note?: string }) {
-    this.socket?.emit('update_delivery_status', data)
-  }
-
-  startTyping(conversationId: string) {
-    this.socket?.emit('typing_start', { conversationId })
-  }
-
-  stopTyping(conversationId: string) {
-    this.socket?.emit('typing_stop', { conversationId })
-  }
-
-  markAsRead(conversationId: string, messageId: string) {
-    this.socket?.emit('mark_read', { conversationId, messageId })
-  }
-
-  // Event listeners
-  on(event: string, callback: (...args: unknown[]) => void) {
-    this.socket?.on(event, callback)
-  }
-
-  off(event: string, callback?: (...args: unknown[]) => void) {
-    this.socket?.off(event, callback)
+  private emitLocal(event: string, payload: Record<string, unknown>): void {
+    this.listeners.get(event)?.forEach((cb) => cb(payload))
   }
 }
 
-export const socket = new SocketService()
+export const socket = new NativeSocketService()

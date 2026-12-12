@@ -7,6 +7,7 @@ import { Badge, Button, Input } from '@/components/ui'
 import { useAuth } from '@/contexts/AuthContext'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { api } from '@/services/api'
+import { compressImageFile } from '@/utils/imageCompression'
 import type { CatalogueItem, Product } from '@/types/product'
 
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -33,7 +34,13 @@ export default function AddProduct() {
   const [deliveryOption, setDeliveryOption] = useState<'farmer_delivery' | 'gaadiconnect' | 'both'>('both')
   const [description, setDescription] = useState('')
   const [isOrganic, setIsOrganic] = useState(false)
-  const [photoPreview, setPhotoPreview] = useState('')
+  const [minAcceptablePrice, setMinAcceptablePrice] = useState('')
+  const [moisturePercent, setMoisturePercent] = useState('')
+  const [packaging, setPackaging] = useState('Standard 50 kg Sack / Crate')
+  const [isScheduledHarvest, setIsScheduledHarvest] = useState(false)
+  const [expectedHarvestDate, setExpectedHarvestDate] = useState('')
+  const [photos, setPhotos] = useState<string[]>([])
+  const [compressing, setCompressing] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const { data: catalogue = [] } = useQuery<CatalogueItem[]>({
@@ -63,7 +70,12 @@ export default function AddProduct() {
       setDeliveryOption(p.deliveryOption || 'both')
       setDescription(p.description)
       setIsOrganic(p.isOrganic)
-      setPhotoPreview(p.images?.[0] || '')
+      setMinAcceptablePrice(p.minAcceptablePrice ? String(p.minAcceptablePrice) : '')
+      setMoisturePercent(p.moisturePercent != null ? String(p.moisturePercent) : '')
+      setPackaging(p.packaging || 'Standard 50 kg Sack / Crate')
+      setIsScheduledHarvest(Boolean(p.isScheduledHarvest))
+      setExpectedHarvestDate(p.expectedHarvestDate ? p.expectedHarvestDate.slice(0, 10) : '')
+      setPhotos(p.images || [])
     }).catch(() => {})
   }, [id])
 
@@ -79,27 +91,45 @@ export default function AddProduct() {
     setNameHi(found.nameHi)
     setCategoryId(found.categoryId)
     setUnit(found.defaultUnit as typeof unit)
-    if (!photoPreview) setPhotoPreview(found.image)
+    if (photos.length === 0) setPhotos([found.image])
     // Pre-fill only if farmer hasn't typed a price yet (never overwrite farmer's own price!)
     if (!price) {
       setPrice(String(found.referenceModalPerUnit))
     }
   }
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    if (!file.type.startsWith('image/')) {
-      toast.error(t('Please choose an image file', 'कृपया केवल फोटो फाइल चुनें'))
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    if (!files.length) return
+    if (photos.length + files.length > 5) {
+      toast.error(t('Maximum 5 crop photographs allowed', 'अधिकतम 5 फोटो की अनुमति है'))
       return
     }
-    if (file.size > MAX_PHOTO_BYTES) {
-      toast.error(t('Photo must be under 3 MB', 'फोटो 3 MB से कम होनी चाहिए'))
-      return
+    setCompressing(true)
+    try {
+      const nextPhotos: string[] = []
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) {
+          toast.error(t('Please choose image files only', 'कृपया केवल फोटो फाइल चुनें'))
+          continue
+        }
+        if (file.size > MAX_PHOTO_BYTES * 2) {
+          toast.error(t('Raw photo must be under 6 MB', 'फोटो 6 MB से कम होनी चाहिए'))
+          continue
+        }
+        const compressed = await compressImageFile(file)
+        nextPhotos.push(compressed)
+      }
+      if (nextPhotos.length) {
+        setPhotos((prev) => [...prev, ...nextPhotos].slice(0, 5))
+        toast.success(t('Photos compressed & added', 'फोटो संपीड़ित करके जोड़ी गईं'))
+      }
+    } catch {
+      toast.error(t('Failed to process image', 'फोटो प्रोसेस नहीं हो सकी'))
+    } finally {
+      setCompressing(false)
+      e.target.value = ''
     }
-    const reader = new FileReader()
-    reader.onload = () => setPhotoPreview(String(reader.result || ''))
-    reader.readAsDataURL(file)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -126,18 +156,28 @@ export default function AddProduct() {
         deliveryOption,
         description,
         isOrganic,
+        minAcceptablePrice: minAcceptablePrice ? Number(minAcceptablePrice) : undefined,
+        moisturePercent: moisturePercent ? Number(moisturePercent) : undefined,
+        packaging: packaging || undefined,
+        isScheduledHarvest,
+        expectedHarvestDate: isScheduledHarvest ? expectedHarvestDate || harvestDate : undefined,
         manualPriceUnverified: !selectedCatalogue,
-        images: photoPreview ? [photoPreview] : undefined,
+        images: photos.length ? photos : undefined,
       }
       if (isEdit && id) {
         await api.patch(`/products/${id}`, {
           name: payload.name,
           nameHi: payload.nameHi,
           price: payload.price,
+          minAcceptablePrice: payload.minAcceptablePrice,
           unit: payload.unit,
           availableQuantity: payload.quantity,
           grade: payload.grade,
           harvestDate: payload.harvestDate,
+          moisturePercent: payload.moisturePercent,
+          packaging: payload.packaging,
+          isScheduledHarvest: payload.isScheduledHarvest,
+          expectedHarvestDate: payload.expectedHarvestDate,
           village: payload.village,
           district: payload.district,
           state: payload.state,
@@ -300,15 +340,82 @@ export default function AddProduct() {
             </select>
           </div>
           <div>
-            <label className="label">{t('Crop Photo (Upload or Camera)', 'फसल की फोटो (अपलोड या कैमरा)')}</label>
-            <input type="file" accept="image/*" capture="environment" onChange={handlePhotoUpload} className="input py-2 text-xs" />
+            <label className="label">{t('Crop Photos (Up to 5, Auto-Compressed)', 'फसल फोटो (अधिकतम 5, ऑटो-कम्प्रेस्ड)')}</label>
+            <input
+              type="file"
+              multiple
+              accept="image/*"
+              capture="environment"
+              onChange={handlePhotoUpload}
+              disabled={compressing}
+              className="input py-2 text-xs"
+            />
           </div>
         </div>
 
-        {photoPreview && (
-          <div className="flex items-center gap-3">
-            <img src={photoPreview} alt="Crop preview" className="h-20 w-24 rounded-xl object-cover border border-stone-200" />
-            <Badge variant="success">{t('Photo ready', 'फोटो तैयार')}</Badge>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Input
+            label={t('Min Acceptable Price (Optional ₹)', 'न्यूनतम स्वीकार्य भाव (₹)')}
+            type="number"
+            step="0.5"
+            min={0.5}
+            value={minAcceptablePrice}
+            onChange={(e) => setMinAcceptablePrice(e.target.value)}
+            placeholder={t('Floor price', 'न्यूनतम भाव')}
+          />
+          <Input
+            label={t('Moisture % (if measured)', 'नमी % (यदि मापा गया)')}
+            type="number"
+            step="0.5"
+            min={0}
+            max={60}
+            value={moisturePercent}
+            onChange={(e) => setMoisturePercent(e.target.value)}
+            placeholder="e.g. 11.5"
+          />
+          <Input
+            label={t('Packaging', 'पैकिंग')}
+            value={packaging}
+            onChange={(e) => setPackaging(e.target.value)}
+            placeholder="50 kg Sack / Crate"
+          />
+        </div>
+
+        <div className="rounded-xl border border-stone-200 dark:border-stone-700 p-4 space-y-3 bg-stone-50 dark:bg-stone-900/40">
+          <label className="inline-flex items-center gap-2 text-sm font-medium text-stone-800 dark:text-stone-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isScheduledHarvest}
+              onChange={(e) => setIsScheduledHarvest(e.target.checked)}
+            />
+            {t('Scheduled Future Harvest (Accept pre-harvest buyer interest)', 'आगामी कटाई बुकिंग (अग्रिम मांग स्वीकार करें)')}
+          </label>
+          {isScheduledHarvest && (
+            <Input
+              label={t('Expected Harvest Date', 'अनुमानित कटाई तारीख')}
+              type="date"
+              value={expectedHarvestDate || harvestDate}
+              onChange={(e) => setExpectedHarvestDate(e.target.value)}
+            />
+          )}
+        </div>
+
+        {photos.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3">
+            {photos.map((src, idx) => (
+              <div key={idx} className="relative group">
+                <img src={src} alt={`Crop preview ${idx + 1}`} className="h-20 w-24 rounded-xl object-cover border border-stone-200" />
+                <button
+                  type="button"
+                  onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                  className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow"
+                  aria-label="Remove photo"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <Badge variant="success">{photos.length}/5 {t('Photos ready', 'फोटो तैयार')}</Badge>
           </div>
         )}
 

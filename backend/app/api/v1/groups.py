@@ -18,6 +18,8 @@ class GroupCreateRequest(BaseModel):
     targetQuantity: float = Field(gt=0)
     askingPrice: float = Field(gt=0)
     initialContribution: float = Field(gt=0)
+    isFpoCooperative: bool = False
+    fpoName: str = ""
 
 
 class GroupContributeRequest(BaseModel):
@@ -56,6 +58,10 @@ def create_group(
         "pooledQuantity": float(payload.initialContribution),
         "askingPrice": float(payload.askingPrice),
         "status": "open",
+        "isFpoCooperative": bool(payload.isFpoCooperative),
+        "fpoName": payload.fpoName.strip() or None,
+        "groupAdminId": user["id"],
+        "groupAdminName": user["name"],
         "contributions": [
             {
                 "id": f"gc-{uuid4().hex[:6]}",

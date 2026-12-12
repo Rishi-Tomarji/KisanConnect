@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /farmer/
+Disallow: /consumer/
+Disallow: /transport/dashboard
+Disallow: /transport/deliveries
+Disallow: /transport/vehicles
+Disallow: /checkout
+Disallow: /chat
+
+Sitemap: https://rishi-tomarji.github.io/KisanConnect/sitemap.xml

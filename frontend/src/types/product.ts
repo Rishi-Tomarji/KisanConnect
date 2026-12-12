@@ -89,10 +89,17 @@ export interface Product {
   description: string
   images: string[]
   price: number
+  minAcceptablePrice?: number | null
   unit: 'kg' | 'quintal' | 'ton' | 'tonne' | 'piece' | 'bunch' | 'bag' | 'box'
   quantity: number
   minOrderQuantity: number
   availableQuantity: number
+  reservedQuantity?: number
+  soldQuantity?: number
+  isScheduledHarvest?: boolean
+  expectedHarvestDate?: string | null
+  moisturePercent?: number | null
+  packaging?: string | null
   harvestDate?: string
   deliveryOption?: 'farmer_delivery' | 'gaadiconnect' | 'both'
   isOrganic: boolean

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Button, Input } from '@/components/ui'
 import { useCart } from '@/contexts/CartContext'
@@ -14,6 +15,14 @@ export default function Checkout() {
   const [address, setAddress] = useState('Plot 14, Market Yard, Gultekdi, Pune 411037')
   const [paymentMethod, setPaymentMethod] = useState('razorpay_upi')
   const [submitting, setSubmitting] = useState(false)
+
+  const { data: gwConfig } = useQuery<{ gatewayConfigured: boolean; message: string }>({
+    queryKey: ['payment-config'],
+    queryFn: async () => {
+      const res = await api.get<{ gatewayConfigured: boolean; message: string }>('/payments/config')
+      return res.data
+    },
+  })
 
   if (items.length === 0) {
     return (
@@ -67,6 +76,11 @@ export default function Checkout() {
             <option value="razorpay_card">Debit / Credit Card</option>
             <option value="cod">Cash on Delivery (COD)</option>
           </select>
+          {gwConfig && paymentMethod !== 'cod' && (
+            <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+              🔒 {gwConfig.message}
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl bg-stone-50 p-4 text-sm space-y-1">

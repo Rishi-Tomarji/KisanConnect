@@ -1,0 +1,19 @@
+{
+  "name": "KisanConnect — Village Agricultural Marketplace",
+  "short_name": "KisanConnect",
+  "description": "Direct farmer-to-buyer marketplace, smart mandi prices, bidding, GaadiConnect transport, and Kisan AI.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b120e",
+  "theme_color": "#166534",
+  "lang": "hi",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
